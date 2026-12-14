@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "BMWCodari Cluster",
   "description": "Bord custom pe VIN + borduri publice. OFF = fabrica. Design-uri facute in Cluster Studio.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,

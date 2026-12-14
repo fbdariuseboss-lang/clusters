@@ -1,7 +1,8 @@
 {
   "schema": 2,
   "app": "bmwcodari_cluster",
-  "note": "Borduri PUBLICE: apar pe orice masina cu app-ul instalat, fara VIN. Default = Benzina.",
+  "active": null,
+  "note": "active = bordul selectat care se afiseaza pe masini fara VIN atribuit. null = niciun bord (fabrica) pana nu selectezi unul.",
   "designs": [
     {
       "id": "benzina",

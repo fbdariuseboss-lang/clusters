@@ -37,13 +37,16 @@ function engineRpmMax(d){ return ({petrol:7000,diesel:6000,hybrid:7000})[(d && d
 function byId(id){ var a = data.designs || []; for (var i=0;i<a.length;i++) if (a[i].id===id) return a[i]; return null; }
 function firstPublic(){ var a = data.designs || []; for (var i=0;i<a.length;i++) if (a[i].public) return a[i]; return null; }
 function pickDesign(ctx){
-  var get = (ctx.settings && ctx.settings.get) ? function(k){ return ctx.settings.get(k); } : function(){ return null; };
-  var mode = get('mode') || 'auto';
-  if (mode === 'off') return null;                       // OFF -> fabrica
-  if (mode === 'force') return byId(get('forcedDesign')) || (data.designs||[])[0] || null;
-  // auto: VIN-ul se confirma pe unitate (vezi README). Pana atunci: public, apoi primul.
-  return firstPublic() || (data.designs||[])[0] || null;
+  // 1) VIN match (borduri private atribuite unei masini). VIN-ul se confirma pe unitate; inert pana atunci.
+  var vin = (typeof curVin === 'string' ? curVin : '').toUpperCase();
+  for (var i=0;i<(data.vehicles||[]).length;i++){ var v=data.vehicles[i]; var want=(v.vin||'').toUpperCase();
+    if (want && vin && (vin===want || vin.slice(-want.length)===want)){ return v.design==='OFF'?null:(byId(v.design)||null); } }
+  // 2) bordul SELECTAT (data.active). Daca nu e selectat nimic -> null.
+  if (data.active){ var d=byId(data.active); if(d) return d; }
+  // 3) niciun bord selectat -> FABRICA (nu se activeaza nimic la instalare)
+  return null;
 }
+var curVin = '';
 
 /* ---- font bitmap 5x7 (cifre + literele necesare) ---- */
 var FONT = {
