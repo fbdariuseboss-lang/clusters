@@ -9,7 +9,7 @@
   "iconGlyph": "CLU",
 
   "//shared": "Fisiere din repo-root shared/ copiate langa app la build. cluster_render_client.js = calea de desen pe cluster.",
-  "shared": ["cluster_render_client.js"],
+  "shared": ["cluster_render_client.js", "waze.js"],
   "mguHmi": ["ID7", "ID8"],
 
   "config": {

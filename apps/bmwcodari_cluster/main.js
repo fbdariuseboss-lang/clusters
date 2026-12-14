@@ -21,6 +21,7 @@ var ClusterRender = ClusterRenderMod.ClusterRender;
 var DEFAULT_PATH = ClusterRenderMod.DEFAULT_PATH || '/dev/shm/cluster-render/render.sock';
 var makeRenderer = require('./render_design.js');
 var data = require('./designs.json');
+var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
 
 var W = 1920, H = 720, PUSH_MS = 90;   // panou complet; ~11 fps
 
@@ -91,12 +92,32 @@ mgu.run({
       };
     }
 
+    /* ---- harta Waze on Cluster: daca bordul are un layer "map", lasam o
+       fereastra (gaura transparenta in render_design) si cerem cluster-render
+       sa gazduiasca harta "map" in acel dreptunghi (sub panoul nostru). ---- */
+    var mapRect = null, waze = null;
+    try { mapRect = R.mapRect(design, buildSig({ demo:false })); } catch(e){ log.warn('mapRect: '+(e&&e.message||e)); }
+    if(mapRect && Waze){
+      try {
+        waze = new Waze({ dataDir: ctx.dataDir }, log, function(){ /* randam oricum la fiecare sample */ });
+        waze.start(); waze.want(true);
+        log.info('codaribmw: harta Waze -> fereastra '+mapRect.x+','+mapRect.y+' '+mapRect.w+'x'+mapRect.h);
+      } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; }
+    }
+
     var layer=0, last=0;
     var cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
     cr.on('ready', function(){
       layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
       log.info('codaribmw: layer='+layer+(layer?'':' (REFUZAT - vezi klass/pool in README)'));
+      if(waze && mapRect){
+        try {
+          waze.hosting(cr.hostLayers===true);
+          if(cr.hostLayers) cr.host('panel', { target:'map', x:mapRect.x, y:mapRect.y, w:mapRect.w, h:mapRect.h });
+        } catch(e){ log.warn('waze host: '+(e&&e.message||e)); }
+      }
     });
+    cr.on('hosting', function(target, ev){ if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); });
     cr.connect();
 
     car.onSample(function(d){

@@ -240,14 +240,24 @@ module.exports = function (CanvasMod) {
   function offset(cx,cy,w,h,ang){ if(!ang) return [cx-w/2,cy-h/2]; var r=rot(-w/2,-h/2,ang); return [cx+r[0],cy+r[1]]; }
   function placeholder(cv,ox,oy,w,h){ cv.strokeRoundRect(ox,oy,w,h,6,2,[42,49,64,255]); }
 
+  /* decupeaza o gaura transparenta in panoul nostru: cluster-render gazduieste
+     harta waze-on-cluster SUB panoul nostru, deci acolo trebuie sa fie strapuns */
+  function punchHole(cv,ox,oy,w,h){
+    var x0=Math.max(0,Math.round(ox)), y0=Math.max(0,Math.round(oy));
+    var x1=Math.min(cv.w,Math.round(ox+w)), y1=Math.min(cv.h,Math.round(oy+h));
+    var d=cv.d, W2=cv.w;
+    for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=0;d[bi+1]=0;d[bi+2]=0;d[bi+3]=0; bi+=4; } }
+  }
   function drawMap(cv,ox,oy,w,h,e,sig){
-    cv.roundRect(ox,oy,w,h,e.radius||10,[18,32,43,255]);
-    var gcol=[44,198,255,36];
-    for(var gx=ox;gx<ox+w;gx+=46) cv.line(gx,oy,gx,oy+h,2,gcol);
-    for(var gy=oy;gy<oy+h;gy+=46) cv.line(ox,gy,ox+w,gy,2,gcol);
-    cv.polyline([[ox+w*0.18,oy+h*0.82],[ox+w*0.42,oy+h*0.52],[ox+w*0.62,oy+h*0.55],[ox+w*0.82,oy+h*0.2]],7,[57,217,138,255]);
-    cv.circle(ox+w*0.18,oy+h*0.82,9,[44,198,255,255]);
-    var nm=sig.nume_strada||''; if(nm) cv.text(nm, ox+w/2, oy+h-16, 20, [233,238,247,160], {literal:true, align:'center', font:'label'});
+    var op=(e._op!=null?e._op:1);
+    // fereastra pentru harta Waze on Cluster: gaura transparenta + rama
+    punchHole(cv,ox,oy,w,h);
+    cv.strokeRoundRect(ox,oy,w,h,e.radius||12,2, colAlpha(e.color||'#2cc6ff', op*0.55));
+    // numele strazii (din nav BMW) peste harta, daca e disponibil
+    var nm=sig.nume_strada||''; if(nm){
+      cv.roundRect(ox+10,oy+h-40,Math.min(w-20, nm.length*12+24),30, [8,12,18,Math.round(op*200)]);
+      cv.text(nm, ox+22, oy+h-18, 20, [233,238,247,Math.round(op*255)], {literal:true, align:'left', font:'label'});
+    }
   }
 
   /* ---- walk arbore (grupuri). clip/izolare simplificate in v1. ---- */
@@ -274,5 +284,17 @@ module.exports = function (CanvasMod) {
     return cv;
   }
 
-  return { render: render, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
+  /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
+  function mapRect(design, sig){
+    var found=null;
+    (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){
+      if(found||n.type!=='map'||n.visible===false) return;
+      var e=effective(sig||{}, n); if(e.visible===false||e._op<=0) return;
+      var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale;
+      found={ x:Math.round(e._cx-w/2), y:Math.round(e._cy-h/2), w:Math.round(w), h:Math.round(h) };
+    }); });
+    return found;
+  }
+
+  return { render: render, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
 };
