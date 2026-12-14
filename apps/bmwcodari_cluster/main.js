@@ -70,6 +70,13 @@ mgu.run({
       var kw = Math.max(0, torque*rpm/9549);         // putere aproximativa kW
       var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL)) : (d.demo? 60 : 0);
       var driveIdx = (ext.drive!=null && DM[ext.drive]!=null)? DM[ext.drive] : 0;
+      // treapta manual (program): index in ['D','S','N','R','M']
+      var prog = 0;
+      if(d.stage==='R') prog=3; else if(d.stage==='N'||d.stage==='P') prog=2;
+      else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;
+      // treapta cutie: index in ['1'..'8','R','ELECTRIC']
+      var gn=gearNum(d), cutie=0;
+      if(d.stage==='R') cutie=8; else if(gn>=1&&gn<=8) cutie=gn-1; else cutie=0;
       return {
         viteza: d.speed||0,
         turatie: rpm,
@@ -77,7 +84,8 @@ mgu.run({
         temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
         combustibil: fuelPct,
         treapta: gearNum(d),
-        treapta_manual: gearNum(d),
+        treapta_manual: prog,
+        treapta_cutie: cutie,
         putere: kw,
         km: (ext.rangeKm!=null? ext.rangeKm : 0),
         procent_baterie: 0,          // necesita UDS (hibrid) - de legat separat

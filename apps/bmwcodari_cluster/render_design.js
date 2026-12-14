@@ -25,6 +25,8 @@ module.exports = function (CanvasMod) {
 
   /* ---- liste (identice cu configuratorul) ---- */
   var DRIVE_MODES = ['COMFORT','COMFORT+','ECO PRO','ECO PRO INDIVIDUAL','ECO PRO PLUS','SPORT','SPORT+','SPORT INDIVIDUAL','HYBRID','XTRABOOST','ELECTRIC','ADAPTIVE'];
+  var GEAR_PROG = ['D','S','N','R','M'];
+  var GEAR_BOX = ['1','2','3','4','5','6','7','8','R','ELECTRIC'];
   var CONSUM_TIPURI = ['ULTIMA CALATORIE','DE LA ALIMENTARE','DIN FABRICA','TRIP CURENT'];
 
   /* ---- conversii unitati ---- */
@@ -41,7 +43,8 @@ module.exports = function (CanvasMod) {
     if(name==='ora'){ var o=sig.ora||{h:0,m:0}; return o.h*60+o.m; }
     if(name==='mod_condus') return sig.mod_condus||0;
     if(name==='consum_tip') return sig.consum_tip||0;
-    if(name==='treapta_manual') return (sig.treapta_manual!=null?sig.treapta_manual:sig.treapta)||0;
+    if(name==='treapta_manual') return sig.treapta_manual||0;
+    if(name==='treapta_cutie') return sig.treapta_cutie||0;
     var v=sig[name]; return (typeof v==='number')?v:0;
   }
 
@@ -58,7 +61,8 @@ module.exports = function (CanvasMod) {
       case '%temperatura_afara%': return Math.round(cTemp(sig.temp_ext||0,u.temp))+uLbl('temp',u.temp);
       case '%combustibil%': return String(Math.round(sig.combustibil||0));
       case '%treapta%': return gearLabel(sig.treapta||0);
-      case '%treapta_manual%': { var g=Math.round((sig.treapta_manual!=null?sig.treapta_manual:sig.treapta)||0); return g>=1?String(g):'–'; }
+      case '%treapta_manual%': return GEAR_PROG[Math.round(sig.treapta_manual||0)]||'D';
+      case '%treapta_cutie%': return GEAR_BOX[Math.round(sig.treapta_cutie||0)]||'–';
       case '%putere%': return String(Math.round(cPower(sig.putere||0,u.power)));
       case '%km%': return String(Math.round(cDist(sig.km||0,u.dist)));
       case '%procent_baterie%': return String(Math.round(sig.procent_baterie||0));
@@ -76,7 +80,7 @@ module.exports = function (CanvasMod) {
       default: return t;
     }
   }
-  var TOKENS = ['%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%putere%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
+  var TOKENS = ['%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%putere%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   function applyTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
 
   /* ---- conditii ---- */
