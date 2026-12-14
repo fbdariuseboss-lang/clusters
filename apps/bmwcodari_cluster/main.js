@@ -1,6 +1,6 @@
 'use strict';
 /* ============================================================================
-   codaribmw.ro Clusters - main.js  (MGU ID7/ID8)
+   bmwcodari.ro Clusters - main.js  (MGU ID7/ID8)
    Randeaza bordul facut in configurator 1:1 pe cluster, cu DATE REALE.
 
    Lant: Car (semnale reale, cu DEMO MODE) -> construieste `sig` (viteza,
@@ -45,8 +45,8 @@ mgu.run({
   start: function(ctx){
     var log = ctx.log || { info:function(){}, warn:function(){}, error:function(){} };
     var design = pickDesign();
-    if(!design){ log.info('codaribmw: OFF -> bord din fabrica'); return; }
-    log.info('codaribmw: bord "'+(design.name||design.id)+'" cu '+((design.root||[]).length)+' straturi');
+    if(!design){ log.info('bmwcodari: OFF -> bord din fabrica'); return; }
+    log.info('bmwcodari: bord "'+(design.name||design.id)+'" cu '+((design.root||[]).length)+' straturi');
 
     var R = makeRenderer(CanvasMod);
     var cv = new CanvasMod.Canvas(W, H);
@@ -109,7 +109,7 @@ mgu.run({
       try {
         waze = new Waze({ dataDir: ctx.dataDir }, log, function(){ /* randam oricum la fiecare sample */ });
         waze.start(); waze.want(true);
-        log.info('codaribmw: harta Waze -> fereastra '+mapRect.x+','+mapRect.y+' '+mapRect.w+'x'+mapRect.h);
+        log.info('bmwcodari: harta Waze -> fereastra '+mapRect.x+','+mapRect.y+' '+mapRect.w+'x'+mapRect.h);
       } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; }
     }
 
@@ -117,7 +117,7 @@ mgu.run({
     var cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
     cr.on('ready', function(){
       layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
-      log.info('codaribmw: layer='+layer+(layer?'':' (REFUZAT - vezi klass/pool in README)'));
+      log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - vezi klass/pool in README)'));
       if(waze && mapRect){
         try {
           waze.hosting(cr.hostLayers===true);

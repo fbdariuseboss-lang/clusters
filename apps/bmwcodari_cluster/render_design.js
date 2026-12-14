@@ -1,6 +1,6 @@
 'use strict';
 /* ============================================================================
-   render_design.js — randeaza 1:1 un bord facut in "codaribmw.ro Cluster
+   render_design.js — randeaza 1:1 un bord facut in "bmwcodari.ro Cluster
    Configurator" pe Canvas-ul platformei (kit/runtime/canvas.js).
 
    Este portul direct al functiei drawLayer() din configurator (acelasi model
