@@ -1,0 +1,28 @@
+{
+  "pack": "bmwcodari_cluster",
+  "schema": 1,
+  "version": "0.1.0",
+  "panel": { "w": 1920, "h": 720 },
+  "tankLitres": 60,
+  "tokens": ["%viteza%","%turatie%","%temp_apa%","%combustibil%","%treapta%","%temp_ext%","%km%","%ora%"],
+
+  "//": "ACESTA E DOAR UN EXEMPLU. Inlocuieste-l cu exportul din configurator (tab Export -> Copiaza JSON).",
+
+  "designs": [
+    {
+      "id": "demo1",
+      "name": "Minimal",
+      "background": "#000000",
+      "layers": [
+        { "id":"a","type":"text","name":"Viteza","x":960,"y":300,"text":"%viteza%","fontSize":240,"color":"#ffffff","font":"Rajdhani","align":"center","bold":true,"opacity":1,"rotation":0,"pivotX":0.5,"pivotY":0.5,"bindings":[] },
+        { "id":"b","type":"text","name":"unit","x":960,"y":480,"text":"km/h","fontSize":30,"color":"#5a6372","font":"Barlow Semi Condensed","align":"center","opacity":1,"rotation":0,"bindings":[] },
+        { "id":"c","type":"shape","shape":"bar","name":"Bara turatie","x":560,"y":560,"width":800,"height":10,"color":"#28c8ff","fill":0.1,"pivotX":0,"pivotY":0.5,"opacity":1,"rotation":0,
+          "bindings":[{"signal":"turatie","prop":"fill","inMin":0,"inMax":7000,"outMin":0,"outMax":1,"clamp":true}] }
+      ]
+    }
+  ],
+
+  "vehicles": [
+    { "vin": "CE41058", "design": "demo1" }
+  ]
+}

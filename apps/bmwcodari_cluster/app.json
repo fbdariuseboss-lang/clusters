@@ -1,0 +1,59 @@
+{
+  "id": "bmwcodari_cluster",
+  "title": "BMWCodari Cluster",
+  "description": "Bord custom pe VIN + borduri publice. OFF = fabrica. Design-uri facute in Cluster Studio.",
+  "version": "0.2.0",
+  "vendor": "custom",
+  "loggingId": "BWC1",
+  "autostart": true,
+  "iconGlyph": "CLU",
+
+  "//shared": "Fisiere din repo-root shared/ copiate langa app la build. cluster_render_client.js = calea de desen pe cluster.",
+  "shared": ["cluster_render_client.js"],
+  "mguHmi": ["ID7", "ID8"],
+
+  "config": {
+    "target": "panel",
+    "statusName": "BMWCodari Cluster",
+    "socketPath": "/dev/shm/cluster-render/render.sock",
+    "//target": "panel = tot clusterul 1920x720, desenat peste gauge-urile BMW (ca la cluster_themes).",
+
+    "waze": {
+      "//": "Harta Waze in bord (ca la cluster_themes). Necesita componenta waze-on-cluster instalata.",
+      "status": "/run/waze-on-cluster/status.json",
+      "control": "/dev/shm/waze-on-cluster/ctl.sock"
+    },
+
+    "hvBattery": {
+      "//": "SOC baterie HV (hybrid) prin diagnoza UDS 0x22, ca in bimmer-lab hud.js. CONFIRMA DID-ul pe masina ta.",
+      "ecu": 7,
+      "did": "DDBC",
+      "bytes": 2,
+      "factor": 0.1
+    }
+  },
+
+  "screens": [
+    { "name": "MAIN", "kind": "canvas", "title": "BMWCodari Cluster", "buttons": [["BTN_SETTINGS", "Setari"]] }
+  ],
+
+  "settings": {
+    "mode": { "type": "choice", "default": "auto",
+      "options": [["auto","Automat dupa VIN"],["off","OFF (fabrica)"],["force","Forteaza un design"]] },
+    "forcedDesign": { "type": "text", "default": "" }
+  },
+
+  "//signals": "Nume REALE confirmate din bimmer-lab/apps/cluster_themes (merg pe ID7). Vezi SIGNAL_MAP din main.js pentru maparea la placeholdere.",
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": { "statusEngineSpeed2": "rs", "statusEngineTemperature": "rs" },
+    "de.bmw.infotainment.vehicle.Vehicle2": { "statusCarSpeed2": "rs" },
+    "de.bmw.infotainment.KombiIF": { "statusRangeTankStatus": "rs" },
+    "de.bmw.infrastructure.EnvironmentalInformation": { "ExteriorTemperature": "s" },
+    "de.bmw.infrastructure.VehicleInformation": { "statusGearboxDrive": "s" },
+    "de.bmw.infotainment.drivingexcitement.FES": { "statusActualValueTorque2": "rs", "statusFESVehicleDynamicSwitchHMI": "rs" },
+    "de.bmw.infrastructure.VehicleCondition": { "VehicleCondition": "s" },
+
+    "//NECONFIRMATE": "ACC/Distronic, limitator, semnalizare, frana de mana, kW baterie NU exista in codul bimmer-lab. Adauga obiectul+membrul real aici dupa ce il confirmi pe unitate (vezi README).",
+    "de.bmw.infotainment.vehicle.VIN": { "statusVin": "rs", "_optional": true }
+  }
+}
