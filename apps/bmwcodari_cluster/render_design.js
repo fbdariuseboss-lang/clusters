@@ -1,0 +1,278 @@
+'use strict';
+/* ============================================================================
+   render_design.js — randeaza 1:1 un bord facut in "codaribmw.ro Cluster
+   Configurator" pe Canvas-ul platformei (kit/runtime/canvas.js).
+
+   Este portul direct al functiei drawLayer() din configurator (acelasi model
+   de layere: text/imagine/imagebar/map + forme needle/block/dot/bar/ring/tick/
+   custom), cu aceleasi conditii si legaturi (bindings).
+
+   Folosire:
+     var mk = require('./render_design.js');
+     var R  = mk(require('./kit/canvas'));      // pe masina
+     R.render(canvas, design, sig);             // sig = valorile curente (vezi main.js)
+
+   sig = { viteza, turatie, temp_apa, temp_ext, combustibil, treapta, putere,
+           km, procent_baterie, kw_baterie, consum, consum_med, treapta_manual,
+           mod_condus (index), consum_tip (index), nume_strada (text),
+           units:{speed,temp,power,dist}, ora:{h,m} }
+   ============================================================================ */
+
+module.exports = function (CanvasMod) {
+  var Canvas = CanvasMod.Canvas, rgba = CanvasMod.rgba;
+  var zlib = require('zlib');
+  var PW = 1920, PH = 720;
+
+  /* ---- liste (identice cu configuratorul) ---- */
+  var DRIVE_MODES = ['COMFORT','COMFORT+','ECO PRO','ECO PRO INDIVIDUAL','ECO PRO PLUS','SPORT','SPORT+','SPORT INDIVIDUAL','HYBRID','XTRABOOST','ELECTRIC','ADAPTIVE'];
+  var CONSUM_TIPURI = ['ULTIMA CALATORIE','DE LA ALIMENTARE','DIN FABRICA','TRIP CURENT'];
+
+  /* ---- conversii unitati ---- */
+  function cSpeed(v,u){ return u==='mph'? v*0.621371 : v; }
+  function cTemp(v,u){ return u==='f'? v*9/5+32 : v; }
+  function cPower(v,u){ return u==='hp'? v*1.34102 : v; }
+  function cDist(v,u){ return u==='mi'? v*0.621371 : v; }
+  function uLbl(kind,u){ return ({speed:{kmh:'km/h',mph:'mph'},temp:{c:'°C',f:'°F'},power:{kw:'kW',hp:'CP'},dist:{km:'km',mi:'mi'}}[kind]||{})[u]||''; }
+  function clamp01(x){ return x<0?0:(x>1?1:x); }
+  function num(v,d){ var n=parseFloat(v); return isNaN(n)?d:n; }
+
+  /* ---- semnal brut pentru conditii/bindings (unitati de baza) ---- */
+  function signalBase(sig,name){
+    if(name==='ora'){ var o=sig.ora||{h:0,m:0}; return o.h*60+o.m; }
+    if(name==='mod_condus') return sig.mod_condus||0;
+    if(name==='consum_tip') return sig.consum_tip||0;
+    if(name==='treapta_manual') return (sig.treapta_manual!=null?sig.treapta_manual:sig.treapta)||0;
+    var v=sig[name]; return (typeof v==='number')?v:0;
+  }
+
+  function gearLabel(v){ v=Math.round(v); if(v<=0)return 'P'; if(v===1)return 'D1'; return 'D'+v; }
+
+  /* ---- tokeni (identic cu configuratorul) ---- */
+  function token(sig,t){
+    var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
+    switch(t){
+      case '%viteza%': return String(Math.round(cSpeed(sig.viteza||0,u.speed)));
+      case '%turatie%': return String(Math.round(sig.turatie||0));
+      case '%temp_apa%': return String(Math.round(cTemp(sig.temp_apa||0,u.temp)));
+      case '%temp_ext%': return String(Math.round(cTemp(sig.temp_ext||0,u.temp)));
+      case '%temperatura_afara%': return Math.round(cTemp(sig.temp_ext||0,u.temp))+uLbl('temp',u.temp);
+      case '%combustibil%': return String(Math.round(sig.combustibil||0));
+      case '%treapta%': return gearLabel(sig.treapta||0);
+      case '%treapta_manual%': { var g=Math.round((sig.treapta_manual!=null?sig.treapta_manual:sig.treapta)||0); return g>=1?String(g):'–'; }
+      case '%putere%': return String(Math.round(cPower(sig.putere||0,u.power)));
+      case '%km%': return String(Math.round(cDist(sig.km||0,u.dist)));
+      case '%procent_baterie%': return String(Math.round(sig.procent_baterie||0));
+      case '%kw_baterie%': return String(Math.round(sig.kw_baterie||0));
+      case '%consum%': return (sig.consum||0).toFixed(1);
+      case '%consum_tip%': return CONSUM_TIPURI[Math.round(sig.consum_tip||0)]||'';
+      case '%consum_tip_valoare%': return (sig.consum_med||0).toFixed(1);
+      case '%mod_condus%': return DRIVE_MODES[Math.round(sig.mod_condus||0)]||'';
+      case '%nume_strada%': return sig.nume_strada||'';
+      case '%ora%': { var o=sig.ora||{h:0,m:0}; return (''+o.h).replace(/^(\d)$/,'0$1')+':'+(''+o.m).replace(/^(\d)$/,'0$1'); }
+      case '%u_viteza%': return uLbl('speed',u.speed);
+      case '%u_temp%': return uLbl('temp',u.temp);
+      case '%u_putere%': return uLbl('power',u.power);
+      case '%u_dist%': return uLbl('dist',u.dist);
+      default: return t;
+    }
+  }
+  var TOKENS = ['%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%putere%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
+  function applyTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
+
+  /* ---- conditii ---- */
+  function condThreshold(sig,c){
+    var v=num(c.value,0); var k=c._kind;
+    if(!c.unit) return v;
+    if(k==='temp') return c.unit==='f'? (v-32)*5/9 : v;
+    if(k==='speed') return c.unit==='mph'? v/0.621371 : v;
+    if(k==='power') return c.unit==='hp'? v/1.34102 : v;
+    if(k==='dist') return c.unit==='mi'? v/0.621371 : v;
+    return v;
+  }
+  function condMatch(sig,c){
+    var v=signalBase(sig,c.signal), t=condThreshold(sig,c);
+    switch(c.op){ case '>':return v>t; case '>=':return v>=t; case '<':return v<t; case '<=':return v<=t;
+      case '==':return Math.abs(v-t)<0.5; case '!=':return Math.abs(v-t)>=0.5; default:return false; }
+  }
+
+  /* ---- effective: aplica conditii + bindings ---- */
+  function effective(sig,layer){
+    var e={}; for(var k in layer) e[k]=layer[k];
+    (layer.conditions||[]).forEach(function(c){ if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
+    var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
+    (layer.bindings||[]).forEach(function(b){ var span=(b.inMax-b.inMin)||1; var t=(signalBase(sig,b.signal)-b.inMin)/span; if(b.clamp)t=clamp01(t);
+      var o=b.outMin+t*(b.outMax-b.outMin);
+      if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
+      else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
+    e._op=clamp01(op); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
+    return e;
+  }
+
+  /* ---- fonturi: mapare familii configurator -> familii coapte in kit ---- */
+  function famOf(e){
+    var f=(e.font||'').toLowerCase();
+    if(e.bold){ if(/orbitron|rajdhani|digital|mono|din|number|seven|led/.test(f)) return 'num'; return 'bold'; }
+    if(/orbitron|rajdhani|digital|mono|din|number|seven|led/.test(f)) return 'num';
+    return 'label';
+  }
+  function colAlpha(c,op){ var v=rgba(c||'#ffffff'); return [v[0],v[1],v[2],Math.round((v[3]/255)*clamp01(op)*255)]; }
+
+  /* ---- decodor PNG minimal (8-bit, color 2/6, filtre 0-4) pentru imagini ---- */
+  var imgCache=Object.create(null);
+  function decodePNG(dataUrl){
+    if(imgCache[dataUrl]!==undefined) return imgCache[dataUrl];
+    var out=null;
+    try{
+      var i=dataUrl.indexOf('base64,'); if(i<0){ imgCache[dataUrl]=null; return null; }
+      var buf=Buffer.from(dataUrl.slice(i+7),'base64');
+      if(buf[0]!==0x89||buf[1]!==0x50){ imgCache[dataUrl]=null; return null; } // doar PNG
+      var p=8, w=0,h=0,bd=0,ct=0, idat=[];
+      while(p<buf.length){
+        var len=buf.readUInt32BE(p); var type=buf.toString('ascii',p+4,p+8); var body=p+8;
+        if(type==='IHDR'){ w=buf.readUInt32BE(body); h=buf.readUInt32BE(body+4); bd=buf[body+8]; ct=buf[body+9]; }
+        else if(type==='IDAT'){ idat.push(buf.slice(body,body+len)); }
+        else if(type==='IEND'){ break; }
+        p=body+len+4;
+      }
+      if(bd!==8 || (ct!==2 && ct!==6)) { imgCache[dataUrl]=null; return null; }
+      var ch=ct===6?4:3;
+      var raw=zlib.inflateSync(Buffer.concat(idat));
+      var stride=w*ch, rgbaOut=new Uint8Array(w*h*4), prev=new Uint8Array(stride);
+      var pos=0;
+      for(var y=0;y<h;y++){
+        var ft=raw[pos++]; var line=new Uint8Array(stride);
+        for(var x=0;x<stride;x++){
+          var v=raw[pos++];
+          var a=x>=ch?line[x-ch]:0, b=prev[x], c=x>=ch?prev[x-ch]:0, r;
+          if(ft===1)r=v+a; else if(ft===2)r=v+b; else if(ft===3)r=v+((a+b)>>1);
+          else if(ft===4){ var pp=a+b-c, pa=Math.abs(pp-a), pb=Math.abs(pp-b), pc=Math.abs(pp-c); r=v+((pa<=pb&&pa<=pc)?a:(pb<=pc?b:c)); }
+          else r=v;
+          line[x]=r&0xff;
+        }
+        for(var xx=0;xx<w;xx++){ var s=xx*ch, d=(y*w+xx)*4;
+          rgbaOut[d]=line[s]; rgbaOut[d+1]=line[s+1]; rgbaOut[d+2]=line[s+2]; rgbaOut[d+3]=ct===6?line[s+3]:255; }
+        prev=line;
+      }
+      out={w:w,h:h,data:rgbaOut};
+    }catch(e){ out=null; }
+    imgCache[dataUrl]=out; return out;
+  }
+
+  /* ---- helper rotatie in jurul lui (cx,cy) ---- */
+  function rot(px,py,deg){ var a=deg*Math.PI/180, s=Math.sin(a), c=Math.cos(a); return [px*c-py*s, px*s+py*c]; }
+
+  /* ---- desenul unui layer ---- */
+  function drawLayer(cv,sig,layer){
+    var e=effective(sig,layer); if(e.visible===false) return;
+    var op=e._op; if(op<=0) return;
+    var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale;
+    var cx=e._cx, cy=e._cy, ang=e._rot||0, t=e.type;
+    var col=e.color||'#2cc6ff';
+
+    if(t==='text'){
+      var str=applyTokens(sig,e.text||''); var lines=str.split('\n');
+      var size=Math.round((e.fontSize||40)*e._scale), lh=(e.fontSize||40)*1.1*e._scale;
+      var fam=famOf(e), color=colAlpha(e.color||'#ffffff',op);
+      var ax = cx + (e.align==='left'? -w/2 : e.align==='right'? w/2 : 0);
+      var sy = -(lines.length-1)*lh/2;
+      for(var i=0;i<lines.length;i++){
+        var ymid=cy+sy+i*lh, ybase=ymid+size*0.34;
+        cv.text(lines[i], ax, ybase, size, color, {literal:true, font:fam, align:(e.align||'center')});
+      }
+      return;
+    }
+    if(t==='image'){
+      var im=decodePNG(e.src); var ox=cx-w/2, oy=cy-h/2;
+      if(im) cv.drawImage(im.data, im.w, im.h, ox, oy, w, h);
+      else placeholder(cv,ox,oy,w,h);
+      return;
+    }
+    if(t==='imagebar'){
+      var base=decodePNG(e.src), ox2=cx-w/2, oy2=cy-h/2, f=clamp01(e._fill), dir=e.dir||'left';
+      if(base) cv.drawImage(base.data, base.w, base.h, ox2, oy2, w, h); else placeholder(cv,ox2,oy2,w,h);
+      var fx=ox2, fy=oy2, fw=w, fh=h;
+      if(dir==='left'){ fw=w*f; } else if(dir==='right'){ fx=ox2+w*(1-f); fw=w*f; }
+      else if(dir==='up'){ fy=oy2+h*(1-f); fh=h*f; } else { fh=h*f; }
+      var fillI=decodePNG(e.fillSrc);
+      if(fillI) cv.drawImage(fillI.data, fillI.w, fillI.h, fx, fy, fw, fh);
+      else cv.fillRect(fx,fy,fw,fh, colAlpha(col,op*0.85));
+      return;
+    }
+    if(t==='map'){ drawMap(cv,cx-w/2,cy-h/2,w,h,e,sig); return; }
+
+    /* ---- forme ---- */
+    var sh=e.shape;
+    if(sh==='needle'){
+      var len=h, bw=w;
+      var pts=[[0,-len],[bw/2,0],[0,len*0.12],[-bw/2,0]].map(function(p){ var r=rot(p[0],p[1],ang); return [cx+r[0],cy+r[1]]; });
+      cv.convex(pts, colAlpha(col,op));
+      cv.circle(cx,cy,bw*0.9, colAlpha('#0c0e12',op));
+      cv.arc(cx,cy,bw*0.9-3,bw*0.9,0,360, colAlpha(col,op));
+      return;
+    }
+    if(sh==='block'){ var o=offset(cx,cy,w,h,ang); cv.roundRect(o[0],o[1],w,h,e.radius||12, colAlpha(col,op)); return; }
+    if(sh==='dot'){ cv.circle(cx,cy,Math.min(w,h)/2, colAlpha(col,op)); return; }
+    if(sh==='bar'){
+      var ob=offset(cx,cy,w,h,ang), r=Math.min(h/2,10);
+      cv.roundRect(ob[0],ob[1],w,h,r, colAlpha('#ffffff',op*0.08*12.5>1?op*0.08:op*0.08));
+      cv.roundRect(ob[0],ob[1],w,h,r, [255,255,255,Math.round(op*20)]);
+      var fw2=w*clamp01(e._fill); if(fw2>1) cv.roundRect(ob[0],ob[1],fw2,h,r, colAlpha(col,op));
+      return;
+    }
+    if(sh==='ring'){
+      var rad=Math.min(w,h)/2-(e.thickness||20)/2, th=e.thickness||20, r0=rad-th/2, r1=rad+th/2;
+      var a0=(e.startAngle||135)+90, sw=(e.sweep||270);           // +90: canvas(est=0) -> kit(nord=0)
+      cv.arc(cx,cy,r0,r1,a0,a0+sw, [255,255,255,Math.round(op*20)], {round:true});
+      var f2=clamp01(e._fill); if(f2>0.001) cv.arc(cx,cy,r0,r1,a0,a0+sw*f2, colAlpha(col,op), {round:true});
+      return;
+    }
+    if(sh==='tick'){
+      var radt=Math.min(w,h)/2, a0t=(e.startAngle||135), swt=(e.sweep||270), n=(e.ticks||9);
+      for(var k=0;k<=n;k++){ var a=(a0t+swt*(k/n))*Math.PI/180, rr1=radt, rr2=radt-((k%2)?12:22);
+        cv.line(cx+Math.cos(a)*rr1, cy+Math.sin(a)*rr1, cx+Math.cos(a)*rr2, cy+Math.sin(a)*rr2, 3, colAlpha(col,op)); }
+      return;
+    }
+    if(sh==='custom'){
+      var pts2=(e.points||[[0,0],[1,0],[1,1],[0,1]]).map(function(p){ var lx=(p[0]-0.5)*w, ly=(p[1]-0.5)*h, r2=rot(lx,ly,ang); return [cx+r2[0],cy+r2[1]]; });
+      cv.convex(pts2, colAlpha(col,op)); return;
+    }
+  }
+  function offset(cx,cy,w,h,ang){ if(!ang) return [cx-w/2,cy-h/2]; var r=rot(-w/2,-h/2,ang); return [cx+r[0],cy+r[1]]; }
+  function placeholder(cv,ox,oy,w,h){ cv.strokeRoundRect(ox,oy,w,h,6,2,[42,49,64,255]); }
+
+  function drawMap(cv,ox,oy,w,h,e,sig){
+    cv.roundRect(ox,oy,w,h,e.radius||10,[18,32,43,255]);
+    var gcol=[44,198,255,36];
+    for(var gx=ox;gx<ox+w;gx+=46) cv.line(gx,oy,gx,oy+h,2,gcol);
+    for(var gy=oy;gy<oy+h;gy+=46) cv.line(ox,gy,ox+w,gy,2,gcol);
+    cv.polyline([[ox+w*0.18,oy+h*0.82],[ox+w*0.42,oy+h*0.52],[ox+w*0.62,oy+h*0.55],[ox+w*0.82,oy+h*0.2]],7,[57,217,138,255]);
+    cv.circle(ox+w*0.18,oy+h*0.82,9,[44,198,255,255]);
+    var nm=sig.nume_strada||''; if(nm) cv.text(nm, ox+w/2, oy+h-16, 20, [233,238,247,160], {literal:true, align:'center', font:'label'});
+  }
+
+  /* ---- walk arbore (grupuri). clip/izolare simplificate in v1. ---- */
+  function renderNodes(cv,sig,nodes){
+    (nodes||[]).forEach(function(n){
+      if(n.visible===false) return;
+      if(n.kind==='group'){ renderNodes(cv,sig,n.children); return; }
+      drawLayer(cv,sig,n);
+    });
+  }
+
+  /* ---- intra in conditii: adnoteaza _kind pt. conversie unitate prag ---- */
+  var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',consum:'cons',consum_med:'cons'};
+  function annotate(design){
+    (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); });
+  }
+  function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
+
+  function render(cv, design, sig){
+    cv.clear((design&&design.background)||'#000000');
+    // adnoteaza o data pe design (idempotent)
+    if(!design._annot){ walk(design.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); design._annot=true; }
+    renderNodes(cv, sig, design.root||[]);
+    return cv;
+  }
+
+  return { render: render, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
+};

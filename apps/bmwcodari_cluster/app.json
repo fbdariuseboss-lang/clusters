@@ -1,8 +1,8 @@
 {
   "id": "bmwcodari_cluster",
-  "title": "BMWCodari Cluster",
-  "description": "Bord custom pe VIN + borduri publice. OFF = fabrica. Design-uri facute in Cluster Studio.",
-  "version": "0.2.2",
+  "title": "codaribmw.ro Clusters",
+  "description": "Borduri custom randate 1:1 din codaribmw.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
+  "version": "0.3.0",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -45,6 +45,7 @@
     "de.bmw.infrastructure.EnvironmentalInformation": { "ExteriorTemperature": "s" },
     "de.bmw.infrastructure.VehicleInformation": { "statusGearboxDrive": "s" },
     "de.bmw.infotainment.drivingexcitement.FES": { "statusActualValueTorque2": "rs", "statusFESVehicleDynamicSwitchHMI": "rs" },
+    "de.bmw.infotainment.vehicle.Vehicle": { "statusNewCurrentUnitsStatusExt": "rs" },
     "de.bmw.infrastructure.VehicleCondition": { "VehicleCondition": "s" },
 
     "//NECONFIRMATE": "ACC/Distronic, limitator, semnalizare, frana de mana, kW baterie NU exista in codul bimmer-lab. Adauga obiectul+membrul real aici dupa ce il confirmi pe unitate (vezi README).",
