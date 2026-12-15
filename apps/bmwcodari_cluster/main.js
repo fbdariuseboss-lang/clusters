@@ -14,9 +14,14 @@
    ============================================================================ */
 
 var fs = require('fs');
+/* buffer circular de diagnostic: tine ultimele linii (DBG + evenimente) ca sa le pot
+   trimite prin butonul "Trimite loguri" (ntfy). */
+var DIAG_LINES = [];
+function diagAdd(m){ try { DIAG_LINES.push(new Date().toISOString().slice(11,19) + ' ' + m); if(DIAG_LINES.length>220) DIAG_LINES.splice(0, DIAG_LINES.length-220); } catch(e){} }
 /* urme de pornire. logger -> ajunge in jurnalul tau (journalctl, descarcarea ta);
    plus /tmp si console. De scos dupa ce prinde cauza. */
 function DBG(m){
+  diagAdd(m);
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { var cp = require('child_process').execFile('logger', ['-t', 'BWCDBG', String(m)], function(){}); if(cp && cp.on) cp.on('error', function(){}); } catch(e){}
   try { console.error('BWCDBG ' + m); } catch(e){}
@@ -27,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.25)');
+DBG('main.js incarcat (v0.4.26)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -192,6 +197,8 @@ function startEngine(ctx){
        2) cand chiar se schimba ceva, trimitem DOAR dreptunghiul care s-a schimbat
           (cr.pixels suporta rects), nu tot ecranul -> de cateva ori mai putini bytes. */
   var lastBuf=null, lastKey='', fullIn=0;
+  var ST={ frames:0, skips:0, sumMs:0, maxMs:0, fulls:0, parts:0, dirtySum:0, since:Date.now() };  // telemetrie lag
+  engine.stats=ST;
   function sigKey(s){
     return engine.curDesign.id+'|'+[
       s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
@@ -234,19 +241,21 @@ function startEngine(ctx){
       showLayer(true);
       var sig=buildSig(car ? car.data() : { demo:false });
       var key=sigKey(sig);
-      if(key===lastKey && lastBuf) return;         // nimic nou -> fara redesen, fara trimitere
+      if(key===lastKey && lastBuf){ ST.skips++; return; }   // nimic nou -> fara redesen, fara trimitere
+      var t0=Date.now();
       R.render(cv, engine.curDesign, sig, { staticCache:true });   // nu redesena straturile statice la fiecare cadru
       punchGearWindow(cv.d, W);
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       if(!lastBuf || --fullIn<=0){                  // primul cadru / resync periodic -> cadru complet
-        cr.pixels(layer, null, src); fullIn=45;      // resync la ~3s (siguranta anti-drift)
+        cr.pixels(layer, null, src); fullIn=45; ST.fulls++;   // resync la ~3s (siguranta anti-drift)
       } else {
         var r=dirtyRect(cv.d, lastBuf);
-        if(r) cr.pixels(layer, [r], packRect(src, r));  // doar ce s-a schimbat
+        if(r){ cr.pixels(layer, [r], packRect(src, r)); ST.parts++; ST.dirtySum+=r.w*r.h; }  // doar ce s-a schimbat
       }
       if(!lastBuf) lastBuf=new Uint8Array(cv.d.length);
       lastBuf.set(cv.d);
       lastKey=key;
+      var dt=Date.now()-t0; ST.frames++; ST.sumMs+=dt; if(dt>ST.maxMs) ST.maxMs=dt;
     } catch(e){ log.warn('render: '+(e&&e.message||e)); engine.resetFrame(); }
   }
   /* FPS din setari (5/10/15/20/25). Masina PARCATA nu trimite sample-uri noi, deci
@@ -334,6 +343,56 @@ function startEngine(ctx){
   }
   engine.fetchBoards = fetchBoards;   // pt diagnostic / refresh manual
 
+  /* ---- LOGURI / DIAGNOSTIC (ecranul "Loguri" + butonul "Trimite logurile") ----
+     Trimite un raport compact (versiune, telemetrie fps, stare semnale, ultimele linii de log)
+     la ntfy sub un COD de 6 caractere. Userul imi spune codul, eu citesc ntfy.sh/bmwcodari-<COD>.
+     Nu trimite date personale (fara VIN, fara email). */
+  engine.ui = engine.ui || { tab:'boards' };
+  engine.logState = engine.logState || { sending:false, code:null, status:'', at:0 };
+  function genCode(){ var s='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', c=''; for(var i=0;i<6;i++) c+=s.charAt(Math.floor(Math.random()*s.length)); return c; }
+  function fmt(n,d){ return (typeof n==='number' && isFinite(n)) ? n.toFixed(d==null?0:d) : '?'; }
+  function buildReport(code){
+    var S=ST, el=Math.max(0.001,(Date.now()-S.since)/1000);
+    var sig=null; try { sig=buildSig(car?car.data():{demo:false}); } catch(e){}
+    var d=engine.curDesign, D='?';
+    try { if(d && d._baseCache){ D=d._baseCache.D+'/'+d._baseCache.leaves.length; } } catch(e){}
+    var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
+    var L=[];
+    L.push('bmwcodari loguri '+code+'  v0.4.26');
+    L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
+    L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
+    L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
+    L.push('cadre: desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts+' dreptunghi_med='+(S.parts?Math.round(S.dirtySum/S.parts):0)+'px');
+    L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' cache_static(D/total)='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
+    if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
+      L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
+      L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }
+    L.push('--- ultimele linii ---');
+    return L.concat(DIAG_LINES.slice(-40)).join('\n');
+  }
+  engine.sendLogs = function(){
+    if(engine.logState.sending) return;
+    var code=genCode();
+    engine.logState={ sending:true, code:null, status:'Se trimite...', at:Date.now() };
+    DBG('trimit loguri -> cod '+code);
+    var body=buildReport(code);
+    if(global.__NO_LIVE){ engine.logState={ sending:false, code:code, status:'(test) netrimis', at:Date.now() }; return; }  // teste: fara retea
+    try {
+      var https=require('https');
+      var data=Buffer.from(String(body).slice(0,3800),'utf8');
+      var req=https.request({ hostname:'ntfy.sh', path:'/bmwcodari-'+code, method:'POST',
+        headers:{ 'Content-Type':'text/plain; charset=utf-8', 'Content-Length':data.length,
+          'Title':'bmwcodari loguri '+code, 'User-Agent':'bmwcodari-cluster' } },
+        function(res){ res.resume(); res.on('end', function(){
+          if(res.statusCode===200) engine.logState={ sending:false, code:code, status:'Trimis! Spune-i codul.', at:Date.now() };
+          else engine.logState={ sending:false, code:null, status:'Eroare HTTP '+res.statusCode, at:Date.now() };
+        }); });
+      req.on('error', function(e){ engine.logState={ sending:false, code:null, status:'Eroare retea: '+(e&&e.message||e), at:Date.now() }; });
+      req.setTimeout(10000, function(){ try{req.destroy();}catch(e){} });
+      req.write(data); req.end();
+    } catch(e){ engine.logState={ sending:false, code:null, status:'Eroare: '+(e&&e.message||e), at:Date.now() }; }
+  };
+
   try {
     car = new Car(ctx, ['rpm','speed','temps','gear','torque'], extra);
     try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){}
@@ -417,6 +476,10 @@ function drawLauncher(c, engine){
   c.text('bmwcodari', 40, 64, 40, RED, {font:'bold',literal:true});
   c.text('.ro', 40+tw(c,'bmwcodari',40), 64, 40, INK, {font:'bold',literal:true});
   c.text('Alege bordul - apasa pentru a-l pune pe ceasuri', 40, 92, 20, MUT, {font:'label',literal:true});
+  // buton LOGURI (dreapta sus) - deschide ecranul de diagnostic
+  c.roundRect(1388, 32, 172, 56, 12, PANEL); c.strokeRoundRect(1388,32,172,56,12,1,LINE);
+  c.text('Loguri', 1418, 68, 24, INK, {font:'bold',literal:true});
+  c.target(1388,32,172,56, function(){ engine.ui.tab='logs'; }, 'open:logs', 10);
 
   var boards = engine.boards || [];
   // primul card = OPRIT; apoi bordurile
@@ -435,6 +498,40 @@ function drawLauncher(c, engine){
   if(!boards.length) c.text('Niciun bord inca. Trimite din Configurator (buton UPDATE).', 40, 512, 18, [255,180,70,255], {font:'label',literal:true});
 }
 
+/* ecranul LOGURI / DIAGNOSTIC: buton mare de trimis + codul rezultat */
+function drawLogs(c, engine){
+  c.clear(BG);
+  c.fillRect(0,0,1600,104,[26,26,26,255]); c.fillRect(0,104,1600,3,RED);
+  c.text('Loguri / Diagnostic', 40, 60, 36, INK, {font:'bold',literal:true});
+  c.text('Trimite logurile catre suport; primesti un cod', 40, 90, 20, MUT, {font:'label',literal:true});
+  // buton Inapoi
+  c.roundRect(1388, 32, 172, 56, 12, PANEL); c.strokeRoundRect(1388,32,172,56,12,1,LINE);
+  c.text('< Inapoi', 1410, 68, 24, INK, {font:'bold',literal:true});
+  c.target(1388,32,172,56, function(){ engine.ui.tab='boards'; }, 'logs:back', 10);
+  // buton mare TRIMITE
+  var st=engine.logState||{}, busy=!!st.sending, bx=40,by=160,bw=1520,bh=120;
+  c.roundRect(bx,by,bw,bh,16, busy?PANEL:RED);
+  var lbl=busy?'SE TRIMITE...':'TRIMITE LOGURILE';
+  c.text(lbl, bx+bw/2 - tw(c,lbl,42)/2, by+bh/2+15, 42, INK, {font:'bold',literal:true});
+  if(!busy) c.target(bx,by,bw,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
+  // rezultat / cod
+  var ry=by+bh+56;
+  if(st.code){
+    c.text('COD:', bx, ry, 28, MUT, {font:'bold',literal:true});
+    c.roundRect(bx+120, ry-44, 540, 72, 14, PANEL_ACT); c.strokeRoundRect(bx+120,ry-44,540,72,14,2,RED);
+    c.text(st.code, bx+148, ry+16, 56, INK, {font:'bold',literal:true});
+    c.text('Spune-mi acest cod ca sa vad logurile.', bx, ry+66, 22, MUT, {font:'label',literal:true});
+  } else if(st.status){
+    c.text(st.status, bx, ry, 26, (String(st.status).indexOf('Eroare')>=0?[255,120,90,255]:MUT), {font:'label',literal:true});
+  } else {
+    c.text('Apasa butonul; vei primi un cod de 6 caractere.', bx, ry, 24, MUT, {font:'label',literal:true});
+  }
+  // rezumat telemetrie jos
+  var S=engine.stats; if(S){ var el=Math.max(0.001,(Date.now()-S.since)/1000);
+    c.text('fps real ~'+(S.frames/el).toFixed(1)+'   randare medie '+(S.frames?(S.sumMs/S.frames).toFixed(0):0)+'ms   cadre sarite '+S.skips,
+      bx, 500, 20, MUT, {font:'label',literal:true}); }
+}
+
 DBG('inainte de mgu.run');
 mgu.run({
   // autostart: porneste motorul si il tine viu; returnat -> ctx.background in start()
@@ -444,7 +541,9 @@ mgu.run({
     var log = ctx.log || { info:function(){}, warn:function(){}, error:function(){} };
     var engine = ctx.background || startEngine(ctx);   // refoloseste motorul (sau il porneste daca s-a deschis primul)
     try {
-      ctx.loop('MAIN', 4, function(){ var c=ctx.canvas(1600,520); drawLauncher(c, engine); ctx.ui.image('MAIN_GFX', c); });
+      ctx.loop('MAIN', 4, function(){ var c=ctx.canvas(1600,520);
+        if(engine.ui && engine.ui.tab==='logs') drawLogs(c, engine); else drawLauncher(c, engine);
+        ctx.ui.image('MAIN_GFX', c); });
       DBG('launcher pornit');
     } catch(e){ log.warn('launcher: '+(e&&e.message||e)); DBG('launcher EROARE: '+(e&&e.message||e)); }
     DBG('start() terminat');
