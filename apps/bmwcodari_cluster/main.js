@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.17)');
+DBG('main.js incarcat (v0.4.18)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -44,7 +44,7 @@ var data; try { data = require('./designs.json'); } catch(e){ data = { designs:[
 var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
 DBG('module-uri cerute OK (borduri: ' + ((data.designs||[]).length) + ')');
 
-var W = 1920, H = 720, PUSH_MS = 90;
+var W = 1920, H = 720;
 
 /* ---- tema bmwcodari.ro ---- */
 var BG='#141414', PANEL=[30,30,30,255], PANEL_ACT=[38,22,20,255],
@@ -128,7 +128,36 @@ function startEngine(ctx){
     };
   }
 
-  var car=null, cr=null, waze=null, layer=0, last=0, mapHosted=false;
+  var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
+
+  /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
+  function renderNow(){
+    if(!layer || !cr || !cr.ready) return;
+    try {
+      if(engine.curDesign) R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false }));
+      else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
+      cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
+    } catch(e){ log.warn('render: '+(e&&e.message||e)); }
+  }
+  /* FPS din setari (5/10/15/20/25). Masina PARCATA nu trimite sample-uri noi, deci
+     fara un timer propriu bordul ar ingheta pe primul cadru. Timer-ul il tine viu,
+     exact ca bucla din configurator. */
+  function fpsVal(){
+    var n = parseInt((ctx.settings && ctx.settings.get('fps')) || '15', 10);
+    if(!(n>=1 && n<=60)) n = 15;
+    return n;
+  }
+  function applyFps(){
+    var f = fpsVal();
+    if(f===curFps && renderTimer) return;
+    curFps = f;
+    if(renderTimer){ clearInterval(renderTimer); renderTimer=null; }
+    renderTimer = setInterval(renderNow, Math.round(1000/f));
+    DBG('FPS = ' + f);
+  }
+  try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){ if(k==='fps') applyFps(); }); } catch(e){}
+  engine.renderNow = renderNow;   // pentru teste/diagnostic
+
   function rehostMap(){
     if(!waze || !cr) return;
     var mr=null; try { if(engine.curDesign) mr=R.mapRect(engine.curDesign, buildSig({demo:false})); } catch(e){}
@@ -168,16 +197,11 @@ function startEngine(ctx){
     cr.on('hosting', function(target, ev){ try { if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); } catch(e){} });
     cr.connect();
 
-    car.onSample(function(d){
-      var now=Date.now(); if(!layer||!cr.ready||now-last<PUSH_MS) return; last=now;
-      try {
-        if(engine.curDesign) R.render(cv, engine.curDesign, buildSig(d));
-        else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
-        cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
-      } catch(e){ log.warn('render: '+(e&&e.message||e)); }
-    });
+    // randare la FPS ales: timer-ul e SINGURUL care deseneaza, la rata aleasa in Setari
+    // (ia de fiecare data ultimele date prin car.data()), deci FPS-ul chiar controleaza updatul
+    applyFps();
 
-    try { process.on('exit', function(){ try { if(waze) waze.stop(); } catch(e){} }); } catch(e){}
+    try { process.on('exit', function(){ try { if(renderTimer) clearInterval(renderTimer); } catch(e){} try { if(waze) waze.stop(); } catch(e){} }); } catch(e){}
     DBG('motor pornit (cluster-render)');
   } catch(e){ log.warn('engine setup: '+(e&&e.message||e)); DBG('engine EROARE: '+(e&&e.message||e)); }
 
