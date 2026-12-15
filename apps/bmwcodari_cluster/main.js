@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.19)');
+DBG('main.js incarcat (v0.4.20)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -130,11 +130,25 @@ function startEngine(ctx){
 
   var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
 
+  /* PATRATUL NEGRU AL TREPTEI: cand overlay-ul nostru acopera slotul de treapta al BMW-ului,
+     BMW deseneaza acolo un patrat negru (asa apare pe orice bord, indiferent de tema). Solutia e
+     exact ca la bimmer-lab Cluster Themes: lasam o FEREASTRA transparenta peste litera treptei,
+     ca BMW sa-si deseneze singur treapta acolo, fara patrat. Coordonate masurate din poze (shared/
+     visible.js: patratul BMW la x1406..1597, y342..419); punem o mica margine ca sa fie sigur descoperit.
+     (Pe masini M / G22 BMW poate desena totusi 1-2 patrate chiar descoperit - issues #11/#1; daca raman,
+     se ajusteaza dreptunghiul de mai jos.) */
+  var GEAR_WIN = { x:1398, y:334, w:208, h:94 };
+  function punchGearWindow(buf, W2){
+    var x0=GEAR_WIN.x, y0=GEAR_WIN.y, x1=GEAR_WIN.x+GEAR_WIN.w, y1=GEAR_WIN.y+GEAR_WIN.h;
+    if(x0<0)x0=0; if(y0<0)y0=0; if(x1>W2)x1=W2; if(y1>H)y1=H;
+    for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
+  }
+
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
     if(!layer || !cr || !cr.ready) return;
     try {
-      if(engine.curDesign) R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false }));
+      if(engine.curDesign){ R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false })); punchGearWindow(cv.d, W); }
       else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
       cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
     } catch(e){ log.warn('render: '+(e&&e.message||e)); }
