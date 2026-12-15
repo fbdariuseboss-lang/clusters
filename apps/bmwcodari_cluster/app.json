@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -33,8 +33,15 @@
     }
   },
 
+  "//structura": "Ca la bimmer-lab cluster_themes: ecran canvas CU un buton in bara + settings (o stare Laptimer fara buton pare sa dea resurse RHMI invalide).",
   "screens": [
-    { "name": "MAIN", "kind": "canvas", "title": "BMWCodari Cluster" }
+    { "name": "MAIN", "kind": "canvas", "title": "bmwcodari.ro Clusters",
+      "buttons": [ [ "BTN_SETTINGS", "Setari" ] ] }
+  ],
+
+  "settings": [
+    { "key": "demo", "label": "Date demo (cand masina nu trimite inca)", "type": "choice", "default": "auto",
+      "options": [ [ "auto", "Auto" ], [ "on", "Pornit" ], [ "off", "Oprit" ] ] }
   ],
 
   "//signals": "Nume REALE confirmate din bimmer-lab/apps/cluster_themes (merg pe ID7). Vezi SIGNAL_MAP din main.js pentru maparea la placeholdere.",

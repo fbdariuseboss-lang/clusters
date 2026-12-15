@@ -14,9 +14,14 @@
    ============================================================================ */
 
 var fs = require('fs');
-/* urme de pornire (doar /tmp; console nu ajunge in journalctl) - de scos dupa */
-function DBG(m){ try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){} try { console.error('BWCDBG ' + m); } catch(e){} }
-DBG('main.js incarcat (v0.4.12)');
+/* urme de pornire. logger -> ajunge in jurnalul tau (journalctl, descarcarea ta);
+   plus /tmp si console. De scos dupa ce prinde cauza. */
+function DBG(m){
+  try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
+  try { var cp = require('child_process').execFile('logger', ['-t', 'BWCDBG', String(m)], function(){}); if(cp && cp.on) cp.on('error', function(){}); } catch(e){}
+  try { console.error('BWCDBG ' + m); } catch(e){}
+}
+DBG('main.js incarcat (v0.4.13)');
 
 var mgu = require('./kit/mgu');
 var Car = require('./kit/car');
