@@ -45,8 +45,28 @@ mgu.run({
   start: function(ctx){
     var log = ctx.log || { info:function(){}, warn:function(){}, error:function(){} };
     var design = pickDesign();
-    if(!design){ log.info('bmwcodari: OFF -> bord din fabrica'); return; }
-    log.info('bmwcodari: bord "'+(design.name||design.id)+'" cu '+((design.root||[]).length)+' straturi');
+    log.info(design ? ('bmwcodari: bord "'+(design.name||design.id)+'" cu '+((design.root||[]).length)+' straturi') : 'bmwcodari: OFF -> bord din fabrica');
+
+    /* ---- ecran central (status) - ca sa nu fie gol cand deschizi aplicatia ---- */
+    try {
+      var sc = ctx.canvas(1600, 520);
+      ctx.loop('MAIN', 2, function(){
+        sc.clear('#0a0e14');
+        sc.roundRect(40,40,1520,440,22,[18,24,34,255]);
+        sc.text('bmwcodari.ro Clusters', 80, 128, 46, [255,255,255,255], {font:'bold',literal:true});
+        if(design){
+          sc.text('Bord activ: '+(design.name||design.id), 80, 214, 30, [57,217,138,255], {font:'label',literal:true});
+          sc.text('Bordul se afiseaza pe ceasuri. Aceasta pagina e doar status.', 80, 272, 24, [160,170,185,255], {font:'label',literal:true});
+        } else {
+          sc.text('Niciun bord activ - cluster din fabrica', 80, 214, 30, [255,180,70,255], {font:'label',literal:true});
+          sc.text('In Configurator: "Activeaza pe masini" apoi UPDATE,', 80, 272, 24, [200,208,220,255], {font:'label',literal:true});
+          sc.text('apoi pe masina: Store -> actualizeaza bmwcodari.ro Clusters.', 80, 312, 24, [200,208,220,255], {font:'label',literal:true});
+        }
+        ctx.ui.image('MAIN_GFX', sc);
+      });
+    } catch(e){ log.warn('status: '+(e&&e.message||e)); }
+
+    if(!design) return;  // fara bord activ: doar ecranul de status, nimic pe cluster
 
     var R = makeRenderer(CanvasMod);
     var cv = new CanvasMod.Canvas(W, H);
