@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.14)');
+DBG('main.js incarcat (v0.4.15)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -39,9 +39,10 @@ var ClusterRenderMod = require('./cluster_render_client.js');
 var ClusterRender = ClusterRenderMod.ClusterRender;
 var DEFAULT_PATH = ClusterRenderMod.DEFAULT_PATH || '/dev/shm/cluster-render/render.sock';
 var makeRenderer = require('./render_design.js');
-var data = require('./designs.json');
+/* plasa: daca build-ul nu a inclus designs.json, deschidem GOL (nu crapam) */
+var data; try { data = require('./designs.json'); } catch(e){ data = { designs:[], vehicles:[], active:null }; DBG('designs.json LIPSESTE din pachet: ' + (e&&e.message||e)); }
 var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
-DBG('module-uri cerute OK');
+DBG('module-uri cerute OK (borduri: ' + ((data.designs||[]).length) + ')');
 
 var W = 1920, H = 720, PUSH_MS = 90;
 

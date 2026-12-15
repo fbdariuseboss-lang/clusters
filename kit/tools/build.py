@@ -561,8 +561,11 @@ def build(app_id, language='en'):
     for f in os.listdir(adir):
         if f.endswith('.js'):
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', 'app.js' if f == 'main.js' else f))
-        elif f.endswith(('.wasm', '.wad')) or f in ('LICENSE', 'NOTICE'):
-            # files the app reads as they are (doom: the game as WebAssembly, its data, its licences)
+        elif f == 'app.json':
+            pass   # manifestul aplicatiei: procesat separat, nu merge in javascript/
+        elif f.endswith(('.wasm', '.wad', '.json')) or f in ('LICENSE', 'NOTICE'):
+            # files the app reads as they are (doom: WebAssembly + data; bmwcodari_cluster:
+            # designs.json cu bordurile, altfel require('./designs.json') crapa pe masina)
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
         elif os.path.isdir(os.path.join(adir, f)):
             # data folders go along as one compressed file, read with kit/runtime/pack.js
