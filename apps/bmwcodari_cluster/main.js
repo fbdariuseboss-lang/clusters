@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.27)');
+DBG('main.js incarcat (v0.4.28)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -244,7 +244,10 @@ function startEngine(ctx){
       if(key===lastKey && lastBuf){ ST.skips++; return; }   // nimic nou -> fara redesen, fara trimitere
       var t0=Date.now();
       R.render(cv, engine.curDesign, sig, { staticCache:true });   // nu redesena straturile statice la fiecare cadru
-      punchGearWindow(cv.d, W);
+      // NU mai "gaurim" fereastra de treapta pe borduri custom: pe panoul detinut de noi fabrica
+      // nu deseneaza acolo, deci gaura transparenta ramanea un PATRAT NEGRU. Lasam pixelii opaci
+      // ai designului sa umple zona; treapta o desenezi singur cu %treapta%. (bimmer-lab/apps nu
+      // foloseau codul asta, de aceea acolo nu aparea cutia neagra.)
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       if(!lastBuf || --fullIn<=0){                  // primul cadru / resync periodic -> cadru complet
         cr.pixels(layer, null, src); fullIn=45; ST.fulls++;   // resync la ~3s (siguranta anti-drift)
@@ -358,7 +361,7 @@ function startEngine(ctx){
     try { if(d && d._baseCache){ D=d._baseCache.D+'/'+d._baseCache.leaves.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.27');
+    L.push('bmwcodari loguri '+code+'  v0.4.28');
     L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
     L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
