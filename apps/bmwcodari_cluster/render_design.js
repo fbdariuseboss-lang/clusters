@@ -122,8 +122,13 @@ module.exports = function (CanvasMod) {
   /* ---- fonturi: mapare familii configurator -> familii coapte in kit ---- */
   function famOf(e){
     var f=(e.font||'').toLowerCase();
-    if(e.bold){ if(/orbitron|rajdhani|digital|mono|din|number|seven|led/.test(f)) return 'num'; return 'bold'; }
-    if(/orbitron|rajdhani|digital|mono|din|number|seven|led/.test(f)) return 'num';
+    /* fonturi REALE din headunit alese explicit in configurator -> le folosim direct */
+    if(f==='label'||f==='bold'||f==='num'||f==='gear'||f==='light'||f==='cjk') return f;
+    if(/\bgear\b/.test(f)) return 'gear';
+    if(/thin|light|subtire/.test(f)) return 'light';
+    /* mapare compatibilitate pentru borduri vechi (nume de fonturi web) */
+    if(e.bold){ if(/orbitron|rajdhani|digital|mono|din|number|seven|led|num/.test(f)) return 'num'; return 'bold'; }
+    if(/orbitron|rajdhani|digital|mono|din|number|seven|led|num/.test(f)) return 'num';
     return 'label';
   }
   function colAlpha(c,op){ var v=rgba(c||'#ffffff'); return [v[0],v[1],v[2],Math.round((v[3]/255)*clamp01(op)*255)]; }
