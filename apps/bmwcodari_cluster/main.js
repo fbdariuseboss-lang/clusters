@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 /* ============================================================================
    bmwcodari.ro Clusters - main.js  (MGU ID7/ID8)
 
