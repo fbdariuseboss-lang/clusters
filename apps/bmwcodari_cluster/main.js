@@ -21,7 +21,16 @@ function DBG(m){
   try { var cp = require('child_process').execFile('logger', ['-t', 'BWCDBG', String(m)], function(){}); if(cp && cp.on) cp.on('error', function(){}); } catch(e){}
   try { console.error('BWCDBG ' + m); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.13)');
+/* SINCRON (blocheaza pana scrie) - pentru handlerele de crash, ca stiva sa
+   ajunga in jurnal INAINTE ca procesul sa moara. */
+function DBGSYNC(m){
+  try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
+  try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
+}
+DBG('main.js incarcat (v0.4.14)');
+/* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
+process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
+process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
 
 var mgu = require('./kit/mgu');
 var Car = require('./kit/car');
@@ -32,6 +41,7 @@ var DEFAULT_PATH = ClusterRenderMod.DEFAULT_PATH || '/dev/shm/cluster-render/ren
 var makeRenderer = require('./render_design.js');
 var data = require('./designs.json');
 var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
+DBG('module-uri cerute OK');
 
 var W = 1920, H = 720, PUSH_MS = 90;
 
@@ -197,6 +207,7 @@ function drawLauncher(c, engine){
   if(!engine.selectedId && !data.active) c.text('Niciun bord activ -> cluster din fabrica', 40, 512, 18, MUT, {font:'label',literal:true});
 }
 
+DBG('inainte de mgu.run');
 mgu.run({
   // autostart: porneste motorul si il tine viu; returnat -> ctx.background in start()
   background: function(bg){ DBG('background()'); return startEngine(bg); },
@@ -211,3 +222,4 @@ mgu.run({
     DBG('start() terminat');
   }
 });
+DBG('mgu.run apelat (gata sincron)');
