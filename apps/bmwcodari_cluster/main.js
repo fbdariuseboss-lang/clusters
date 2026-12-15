@@ -14,6 +14,15 @@
    ============================================================================ */
 
 var fs = require('fs');
+/* ---- DIAGNOSTIC: urme de pornire vizibile fara logul propriu al app-ului.
+   console.error -> ajunge in jurnalul oapcontroller (journalctl). In plus
+   scriem in /tmp/bmwcodari_boot.log (usor de citit pe ENET). Scoatem dupa ce
+   gasim cauza blocajului la "se incarca". ---- */
+function DBG(m){
+  try { console.error('BWCDBG ' + m); } catch(e){}
+  try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
+}
+DBG('main.js incarcat (v0.4.11)');
 var mgu = require('./kit/mgu');
 var Car = require('./kit/car');
 var CanvasMod = require('./kit/canvas');
@@ -39,8 +48,9 @@ function gearNum(d){ if(typeof d.gear==='number') return d.gear; if(d.stage==='R
 function redlineFor(dz){ return ({petrol:7000,diesel:6000,hybrid:7000})[(dz&&dz.engine)||'petrol']; }
 
 mgu.run({
-  background: function(bg){},
+  background: function(bg){ DBG('background() apelat (autostart)'); },
   start: function(ctx){
+    DBG('start() apelat, startReason=' + (ctx && ctx.app && ctx.app.startReason));
     var log = ctx.log || { info:function(){}, warn:function(){}, error:function(){} };
     var R = makeRenderer(CanvasMod);
     var cv = new CanvasMod.Canvas(W, H);
@@ -111,8 +121,8 @@ mgu.run({
       if(!selectedId && !data.active) c.text('Niciun bord activ -> cluster din fabrica', 40, 512, 18, MUT, {font:'label',literal:true});
     }
 
-    try { ctx.loop('MAIN', 4, function(){ var c=ctx.canvas(1600,520); drawLauncher(c); ctx.ui.image('MAIN_GFX', c); }); }
-    catch(e){ log.warn('launcher: '+(e&&e.message||e)); }
+    try { ctx.loop('MAIN', 4, function(){ var c=ctx.canvas(1600,520); drawLauncher(c); ctx.ui.image('MAIN_GFX', c); }); DBG('bucla launcher pornita'); }
+    catch(e){ log.warn('launcher: '+(e&&e.message||e)); DBG('launcher EROARE: '+(e&&e.message||e)); }
 
     /* ===== SEMNALE + RANDARE PE CLUSTER (IZOLAT) =====
        Tot subsistemul cluster-render/car/waze e invelit in try/catch si are
@@ -191,6 +201,8 @@ mgu.run({
           cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
         } catch(e){ log.warn('render: '+(e&&e.message||e)); }
       });
-    } catch(e){ log.warn('cluster setup: '+(e&&e.message||e)); }
+      DBG('cluster-render setup gata');
+    } catch(e){ log.warn('cluster setup: '+(e&&e.message||e)); DBG('cluster setup EROARE: '+(e&&e.message||e)); }
+    DBG('start() terminat normal');
   }
 });
