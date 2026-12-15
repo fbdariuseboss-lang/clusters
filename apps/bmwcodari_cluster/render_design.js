@@ -121,6 +121,30 @@ module.exports = function (CanvasMod) {
   }
   function colAlpha(c,op){ var v=rgba(c||'#ffffff'); return [v[0],v[1],v[2],Math.round((v[3]/255)*clamp01(op)*255)]; }
 
+  /* deseneaza o imagine RGBA scalata RESPECTAND transparenta (alpha blend).
+     cv.drawImage din kit forteaza alpha=255 (opac) -> centrul transparent al unui
+     cadru PNG devenea NEGRU si acoperea harta. Asta pastreaza gaura transparenta. */
+  function blendScaled(cv, src, sw, sh, x, y, w, h, op){
+    op = (op==null?1:op);
+    var dw=cv.w, dh=cv.h, d=cv.d;
+    var x0=Math.max(0,Math.round(x)), y0=Math.max(0,Math.round(y));
+    var x1=Math.min(dw,Math.round(x+w)), y1=Math.min(dh,Math.round(y+h));
+    if(x1<=x0||y1<=y0||w<=0||h<=0) return;
+    var fx=sw/w, fy=sh/h;
+    for(var py=y0;py<y1;py++){
+      var syv=Math.min(sh-1, ((py-y+0.5)*fy)|0)*sw, di=(py*dw+x0)*4;
+      for(var px=x0;px<x1;px++,di+=4){
+        var si=(syv+Math.min(sw-1, ((px-x+0.5)*fx)|0))*4, sa=src[si+3]*op;
+        if(sa<=0) continue;
+        var a=sa/255, ia=1-a;
+        d[di]  =(src[si]  *a + d[di]  *ia)|0;
+        d[di+1]=(src[si+1]*a + d[di+1]*ia)|0;
+        d[di+2]=(src[si+2]*a + d[di+2]*ia)|0;
+        var na=sa>d[di+3]?sa:d[di+3]; d[di+3]=na|0;
+      }
+    }
+  }
+
   /* ---- decodor PNG minimal (8-bit, color 2/6, filtre 0-4) pentru imagini ---- */
   var imgCache=Object.create(null);
   function decodePNG(dataUrl){
@@ -187,18 +211,18 @@ module.exports = function (CanvasMod) {
     }
     if(t==='image'){
       var im=decodePNG(e.src); var ox=cx-w/2, oy=cy-h/2;
-      if(im) cv.drawImage(im.data, im.w, im.h, ox, oy, w, h);
+      if(im) blendScaled(cv, im.data, im.w, im.h, ox, oy, w, h, op);
       else placeholder(cv,ox,oy,w,h);
       return;
     }
     if(t==='imagebar'){
       var base=decodePNG(e.src), ox2=cx-w/2, oy2=cy-h/2, f=clamp01(e._fill), dir=e.dir||'left';
-      if(base) cv.drawImage(base.data, base.w, base.h, ox2, oy2, w, h); else placeholder(cv,ox2,oy2,w,h);
+      if(base) blendScaled(cv, base.data, base.w, base.h, ox2, oy2, w, h, op); else placeholder(cv,ox2,oy2,w,h);
       var fx=ox2, fy=oy2, fw=w, fh=h;
       if(dir==='left'){ fw=w*f; } else if(dir==='right'){ fx=ox2+w*(1-f); fw=w*f; }
       else if(dir==='up'){ fy=oy2+h*(1-f); fh=h*f; } else { fh=h*f; }
       var fillI=decodePNG(e.fillSrc);
-      if(fillI) cv.drawImage(fillI.data, fillI.w, fillI.h, fx, fy, fw, fh);
+      if(fillI) blendScaled(cv, fillI.data, fillI.w, fillI.h, fx, fy, fw, fh, op);
       else cv.fillRect(fx,fy,fw,fh, colAlpha(col,op*0.85));
       return;
     }
@@ -252,10 +276,29 @@ module.exports = function (CanvasMod) {
     var d=cv.d, W2=cv.w;
     for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=0;d[bi+1]=0;d[bi+2]=0;d[bi+3]=0; bi+=4; } }
   }
+  // placeholder "Loading waze ..." - identic cu configuratorul (grila + ruta verde + punct)
+  function drawMapPlaceholder(cv,ox,oy,w,h,e,op){
+    function A(c,a){ return [c[0],c[1],c[2],Math.round((a==null?1:a)*op*255)]; }
+    cv.roundRect(ox,oy,w,h,e.radius||12, A([18,32,43],1));                 // #12202b
+    var gi;
+    for(gi=ox+46; gi<ox+w-1; gi+=46) cv.fillRect(gi,oy,2,h, A([44,198,255],0.14));
+    for(gi=oy+46; gi<oy+h-1; gi+=46) cv.fillRect(ox,gi,w,2, A([44,198,255],0.14));
+    var P=[[0.18,0.82],[0.42,0.52],[0.62,0.55],[0.82,0.2]].map(function(p){ return [ox+w*p[0], oy+h*p[1]]; });
+    for(var i=0;i<P.length-1;i++) cv.line(P[i][0],P[i][1],P[i+1][0],P[i+1][1], 7, A([57,217,138],1));
+    cv.circle(P[0][0],P[0][1], 9, A([44,198,255],1));
+    var t='Loading waze ...', ts=Math.max(18, Math.min(30, (w/t.length)*1.1)), tW;
+    try { tW=cv.textWidth(t, ts, {font:'label'}); } catch(e2){ tW=t.length*ts*0.5; }
+    cv.text(t, ox+w/2-tW/2, oy+h/2+ts*0.35, ts, A([233,238,247],0.8), {literal:true, font:'label'});
+  }
   function drawMap(cv,ox,oy,w,h,e,sig){
     var op=(e._op!=null?e._op:1);
-    // fereastra pentru harta Waze on Cluster: gaura transparenta + rama
-    punchHole(cv,ox,oy,w,h);
+    if(sig && sig._mapLive){
+      // harta Waze live: gaura transparenta ca sa se vada harta gazduita dedesubt
+      punchHole(cv,ox,oy,w,h);
+    } else {
+      // nu e harta live -> placeholder "Loading waze ..." (ca in configurator), NU cutie neagra
+      drawMapPlaceholder(cv,ox,oy,w,h,e,op);
+    }
     cv.strokeRoundRect(ox,oy,w,h,e.radius||12,2, colAlpha(e.color||'#2cc6ff', op*0.55));
     // numele strazii (din nav BMW) peste harta, daca e disponibil
     var nm=sig.nume_strada||''; if(nm){

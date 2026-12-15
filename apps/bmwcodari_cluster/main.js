@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.16)');
+DBG('main.js incarcat (v0.4.17)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -122,6 +122,7 @@ function startEngine(ctx){
       putere: kw, km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
       mod_condus: driveIdx, nume_strada: '',
+      _mapLive: mapHosted,   // harta Waze chiar gazduita? daca nu -> placeholder "Loading waze ..."
       units: { speed:'kmh', temp:(ext.tempUnit===0?'f':'c'), power:'hp', dist:'km' },
       ora: { h: now.getHours(), m: now.getMinutes() }
     };
