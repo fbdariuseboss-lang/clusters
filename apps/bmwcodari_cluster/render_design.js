@@ -123,7 +123,8 @@ module.exports = function (CanvasMod) {
   function famOf(e){
     var f=(e.font||'').toLowerCase();
     /* fonturi REALE din headunit alese explicit in configurator -> le folosim direct */
-    if(f==='label'||f==='bold'||f==='num'||f==='gear'||f==='light'||f==='cjk') return f;
+    if(f==='label'||f==='bold'||f==='num'||f==='gear'||f==='light'||f==='cjk'
+      ||f==='orbitron'||f==='michroma'||f==='outfit'||f==='barlowcond'||f==='dseg7') return f;
     if(/\bgear\b/.test(f)) return 'gear';
     if(/thin|light|subtire/.test(f)) return 'light';
     /* mapare compatibilitate pentru borduri vechi (nume de fonturi web) */
