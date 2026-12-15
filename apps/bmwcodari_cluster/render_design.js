@@ -361,11 +361,58 @@ module.exports = function (CanvasMod) {
   }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
 
-  function render(cv, design, sig){
-    cv.clear((design&&design.background)||'#000000');
+  /* un layer e DINAMIC daca se poate schimba de la un cadru la altul (bindings/conditii,
+     text cu token %...%, sau harta). Orice altceva e STATIC (fundal, etichete fixe, ace fixe). */
+  function nodeDynamic(n){
+    if(!n || n.visible===false) return false;
+    if(n.bindings && n.bindings.length) return true;
+    if(n.conditions && n.conditions.length) return true;
+    if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
+    if(n.type==='map') return true;
+    if(n.type==='text' && /%[^%]+%/.test(n.text||'')) return true;
+    return false;
+  }
+  /* aplatizeaza arborele in ordinea de desen (grupurile sunt simple containere - renderNodes
+     NU aplica transformari de grup -, deci aplatizarea e echivalenta cu renderNodes). */
+  function flattenLeaves(nodes, out){
+    (nodes||[]).forEach(function(n){
+      if(n.visible===false) return;
+      if(n.kind==='group'){ flattenLeaves(n.children, out); return; }
+      out.push(n);
+    });
+    return out;
+  }
+  var _scratch=null;
+
+  function render(cv, design, sig, opts){
+    var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
     if(!design._annot){ walk(design.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); design._annot=true; }
-    renderNodes(cv, sig, design.root||[]);
+    var root=design.root||[];
+
+    /* ANTI-LAG RANDARE: pe masina (opts.staticCache) nu redesenam straturile statice in
+       fiecare cadru. Compunem o DATA "fundalul static" (toate straturile de la inceput pana
+       la primul strat dinamic) intr-un buffer cache, apoi in fiecare cadru doar il copiem si
+       desenam peste el straturile dinamice. Identic la pixel cu randarea completa, dar mult
+       mai ieftin (fundalul + imaginea mare nu se mai reproceseaza la fiecare cadru). */
+    if(opts && opts.staticCache){
+      var c=design._baseCache;
+      if(!c || c.w!==cv.w || c.h!==cv.h){
+        var leaves=flattenLeaves(root, []);
+        var D=0; while(D<leaves.length && !nodeDynamic(leaves[D])) D++;
+        if(!_scratch || _scratch.w!==cv.w || _scratch.h!==cv.h) _scratch=new CanvasMod.Canvas(cv.w,cv.h);
+        _scratch.clear(bg);
+        for(var i=0;i<D;i++) drawLayer(_scratch, sig, leaves[i]);   // fundalul static -> cache
+        var base=new Uint8Array(_scratch.d.length); base.set(_scratch.d);
+        c=design._baseCache={ base:base, leaves:leaves, D:D, w:cv.w, h:cv.h };
+      }
+      cv.d.set(c.base);                                   // fundalul static (copie rapida)
+      for(var j=c.D;j<c.leaves.length;j++) drawLayer(cv, sig, c.leaves[j]);  // doar straturile dinamice
+      return cv;
+    }
+
+    cv.clear(bg);
+    renderNodes(cv, sig, root);
     return cv;
   }
 

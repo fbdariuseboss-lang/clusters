@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.4.24",
+  "version": "0.4.25",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -43,7 +43,9 @@
     { "key": "demo", "label": "Date demo (cand masina nu trimite inca)", "type": "choice", "default": "auto",
       "options": [ [ "auto", "Auto" ], [ "on", "Pornit" ], [ "off", "Oprit" ] ] },
     { "key": "fps", "label": "FPS (cat de des se actualizeaza bordul)", "type": "choice", "default": "15",
-      "options": [ [ "5", "5 FPS" ], [ "10", "10 FPS" ], [ "15", "15 FPS" ], [ "20", "20 FPS" ], [ "25", "25 FPS" ] ] }
+      "options": [ [ "5", "5 FPS" ], [ "10", "10 FPS" ], [ "15", "15 FPS" ], [ "20", "20 FPS" ], [ "25", "25 FPS" ] ] },
+    { "key": "fus_orar", "label": "Fus orar (ora de pe ceasul BMW merge pe UTC)", "type": "choice", "default": "2",
+      "options": [ [ "0", "UTC+0" ], [ "1", "UTC+1 (RO iarna? nu)" ], [ "2", "UTC+2 (Romania iarna)" ], [ "3", "UTC+3 (Romania vara)" ], [ "-5", "UTC-5" ], [ "-8", "UTC-8" ], [ "-6", "UTC-6" ], [ "-7", "UTC-7" ], [ "-4", "UTC-4" ], [ "4", "UTC+4" ], [ "5", "UTC+5" ], [ "-3", "UTC-3" ] ] }
   ],
 
   "//signals": "Nume REALE confirmate din bimmer-lab/apps/cluster_themes (merg pe ID7). Vezi SIGNAL_MAP din main.js pentru maparea la placeholdere.",
@@ -54,6 +56,7 @@
     "de.bmw.infrastructure.EnvironmentalInformation": { "ExteriorTemperature": "s" },
     "de.bmw.infrastructure.VehicleInformation": { "statusGearboxDrive": "s" },
     "de.bmw.infotainment.drivingexcitement.FES": { "statusActualValueTorque2": "rs", "statusFESVehicleDynamicSwitchHMI": "rs" },
+    "de.bmw.infotainment.misc.MDrive": { "controlDisplayMSystems": "rs" },
     "de.bmw.infotainment.vehicle.Vehicle": { "statusNewCurrentUnitsStatusExt": "rs" },
     "de.bmw.infrastructure.VehicleCondition": { "VehicleCondition": "s" },
 

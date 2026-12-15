@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.24)');
+DBG('main.js incarcat (v0.4.25)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -52,7 +52,30 @@ var BG='#141414', PANEL=[30,30,30,255], PANEL_ACT=[38,22,20,255],
     RED=[214,45,20,255], BLUE=[120,140,170,255];
 
 function byId(id){ var a=data.designs||[]; for(var i=0;i<a.length;i++) if(a[i].id===id) return a[i]; return null; }
-var DM = { 1:5, 4:0, 7:2 };
+/* ---- MOD DE CONDUS ----
+   Vechiul DM={1:5,4:0,7:2} prindea doar 3 valori -> orice alt mod cadea pe Comfort.
+   Acum: catalogul FES complet (nume SAU numar), plus M Drive pentru masini M (pe M, FES
+   ramane blocat pe Comfort - issue #8 bimmer-lab - si modul real vine din M Setup).
+   DRIVE_MODES (configurator): 0 COMFORT,1 COMFORT+,2 ECO PRO,3 ECO PRO INDIVIDUAL,
+   4 ECO PRO PLUS,5 SPORT,6 SPORT+,7 SPORT INDIVIDUAL,8 HYBRID,9 XTRABOOST,10 ELECTRIC,11 ADAPTIVE */
+var FES_WIRE = {1:'SPORT',2:'SPORT_PLUS',3:'SPORT_INDIVIDUAL',4:'COMFORT',5:'COMFORT_PLUS',6:'COMFORT_INDIVIDUAL',
+  7:'ECO_PRO',8:'ECO_PRO_PLUS',9:'ECO_PRO_INDIVIDUAL',10:'ADAPTIVE',15:'SPORT',16:'SPORT_INDIVIDUAL',
+  17:'HYBRID',18:'HYBRID',19:'HYBRID',20:'ELECTRIC',21:'ELECTRIC',22:'BATTERYCONTROL',23:'SPORT_PLUS',28:'BOOST'};
+var NAME2IDX = {COMFORT:0,COMFORT_PLUS:1,COMFORT_INDIVIDUAL:0,ECO_PRO:2,ECO_PRO_EFFICIENT:2,ECO_PRO_INDIVIDUAL:3,
+  ECO_PRO_PLUS:4,SPORT:5,SPORT_DYNAMIC:5,SPORT_PLUS:6,SPORT_EXPERT:6,SPORT_INDIVIDUAL:7,ADAPTIVE:11,BOOST:9,
+  HYBRID:8,ELECTRIC:10,BATTERYCONTROL:8};
+function driveIdxOf(raw){
+  if(raw==null) return null;
+  var v=(typeof raw==='string' && /^\d+$/.test(raw.trim())) ? Number(raw.trim()) : raw;
+  var name=(typeof v==='number') ? FES_WIRE[v] : (typeof v==='string'? v.trim().toUpperCase().replace(/^PHEV_/,'') : null);
+  if(!name) return null;
+  return (NAME2IDX[name]!=null) ? NAME2IDX[name] : null;
+}
+function mDriveIdxOf(v){   // M Setup engine mode: 1 KOMFORT, 2 SPORT, 3 SPORT_PLUS
+  var n=(v && typeof v==='object') ? v.controlDisplayEngineMode : v;
+  if(typeof n==='string') n=/^\d+$/.test(n.trim())?Number(n.trim()):({KOMFORT:1,SPORT:2,SPORT_PLUS:3})[n.trim().toUpperCase()];
+  return n===1?0 : n===2?5 : n===3?6 : null;
+}
 function gearNum(d){ if(typeof d.gear==='number') return d.gear; if(d.stage==='R')return -1; return 0; }
 function redlineFor(dz){ return ({petrol:7000,diesel:6000,hybrid:7000})[(dz&&dz.engine)||'petrol']; }
 /* valori demo pentru PREVIEW (thumbnail in launcher) - ca bordul sa arate "plin", ca in configurator */
@@ -95,20 +118,31 @@ function startEngine(ctx){
   engine.curDesign = pickDesign();
   log.info('bmwcodari: bord ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
 
-  var ext = { ambient:null, fuelL:null, rangeKm:null, drive:null, tempUnit:1 };
+  var ext = { ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1 };
   var extra = {
     'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
     'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
-    'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){ if(v&&v.actualValueModeDrivingExperience!=null)ext.drive=v.actualValueModeDrivingExperience; } },
+    'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){
+      if(!v) return; var idx=driveIdxOf(v.actualValueModeDrivingExperience); if(idx==null) return;
+      ext.driveFes=idx; if(idx!==0) ext.fesWorks=true;   // FES chiar raporteaza (nu e masina M blocata pe Comfort)
+    } },
+    'de.bmw.infotainment.misc.MDrive': { 'controlDisplayMSystems': function(v){   // masini M: modul din M Setup
+      var idx=mDriveIdxOf(v); if(idx!=null) ext.driveM=idx;
+    } },
     'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ if(v&&v.unitOfMeasurementTemperature!=null)ext.tempUnit=v.unitOfMeasurementTemperature; }, '$pollMs':10000 }
   };
 
+  function tzOffsetH(){ var h=parseFloat((ctx.settings&&ctx.settings.get&&ctx.settings.get('fus_orar'))); return isFinite(h)?h:2; }
   function buildSig(d){
-    var now=new Date();
+    // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
+    var now=new Date(Date.now() + tzOffsetH()*3600000);
     var torque=(typeof d.torque==='number')?d.torque:0, rpm=d.rpm||0;
     var kw = Math.max(0, torque*rpm/9549);
     var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL)) : (d.demo? 60 : 0);
-    var driveIdx = (ext.drive!=null && DM[ext.drive]!=null)? DM[ext.drive] : 0;
+    // prioritate: FES daca chiar raporteaza; altfel M Drive (masini M); altfel FES (Comfort); altfel 0
+    var driveIdx = (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes
+                 : (ext.driveM!=null) ? ext.driveM
+                 : (ext.driveFes!=null ? ext.driveFes : 0);
     var prog = 0;
     if(d.stage==='R') prog=3; else if(d.stage==='N'||d.stage==='P') prog=2;
     else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;
@@ -124,7 +158,7 @@ function startEngine(ctx){
       mod_condus: driveIdx, nume_strada: '',
       _mapLive: mapHosted,   // harta Waze chiar gazduita? daca nu -> placeholder "Loading waze ..."
       units: { speed:'kmh', temp:(ext.tempUnit===0?'f':'c'), power:'hp', dist:'km' },
-      ora: { h: now.getHours(), m: now.getMinutes() }
+      ora: { h: now.getUTCHours(), m: now.getUTCMinutes() }   // getUTC* fiindca `now` e deja UTC+offset
     };
   }
 
@@ -201,7 +235,7 @@ function startEngine(ctx){
       var sig=buildSig(car ? car.data() : { demo:false });
       var key=sigKey(sig);
       if(key===lastKey && lastBuf) return;         // nimic nou -> fara redesen, fara trimitere
-      R.render(cv, engine.curDesign, sig);
+      R.render(cv, engine.curDesign, sig, { staticCache:true });   // nu redesena straturile statice la fiecare cadru
       punchGearWindow(cv.d, W);
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       if(!lastBuf || --fullIn<=0){                  // primul cadru / resync periodic -> cadru complet
