@@ -152,6 +152,31 @@ module.exports = function (CanvasMod) {
     }
   }
 
+  /* ca blendScaled dar ROTIT cu `deg` in jurul centrului (cx,cy): ca imaginile (ex. un ac
+     rotativ, un logo) sa poata fi ANIMATE pe rotatie, nu doar formele vectoriale. */
+  function blendScaledRot(cv, src, sw, sh, cx, cy, w, h, op, deg){
+    op=(op==null?1:op);
+    var a=deg*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a), hw=w/2, hh=h/2;
+    var ex=Math.abs(hw*ca)+Math.abs(hh*sa), ey=Math.abs(hw*sa)+Math.abs(hh*ca);
+    var dw=cv.w, dh=cv.h, d=cv.d;
+    var x0=Math.max(0,Math.floor(cx-ex)), x1=Math.min(dw,Math.ceil(cx+ex));
+    var y0=Math.max(0,Math.floor(cy-ey)), y1=Math.min(dh,Math.ceil(cy+ey));
+    for(var py=y0;py<y1;py++){ var ddy=py+0.5-cy;
+      for(var px=x0;px<x1;px++){ var ddx=px+0.5-cx;
+        var lx= ddx*ca + ddy*sa, ly=-ddx*sa + ddy*ca;   // rotatie inversa in spatiul imaginii
+        var u=(lx+hw)/w; if(u<0||u>=1) continue;
+        var v=(ly+hh)/h; if(v<0||v>=1) continue;
+        var sx=(u*sw)|0; if(sx>=sw)sx=sw-1; var sy=(v*sh)|0; if(sy>=sh)sy=sh-1;
+        var si=(sy*sw+sx)*4, s3=src[si+3]*op; if(s3<=0) continue;
+        var aa=s3/255, ia=1-aa, di=(py*dw+px)*4;
+        d[di]  =(src[si]  *aa + d[di]  *ia)|0;
+        d[di+1]=(src[si+1]*aa + d[di+1]*ia)|0;
+        d[di+2]=(src[si+2]*aa + d[di+2]*ia)|0;
+        var na=s3>d[di+3]?s3:d[di+3]; d[di+3]=na|0;
+      }
+    }
+  }
+
   /* ---- decodor PNG minimal (8-bit, color 2/6, filtre 0-4) pentru imagini ---- */
   var imgCache=Object.create(null);
   function decodePNG(dataUrl){
@@ -217,9 +242,10 @@ module.exports = function (CanvasMod) {
       return;
     }
     if(t==='image'){
-      var im=decodePNG(e.src); var ox=cx-w/2, oy=cy-h/2;
-      if(im) blendScaled(cv, im.data, im.w, im.h, ox, oy, w, h, op);
-      else placeholder(cv,ox,oy,w,h);
+      var im=decodePNG(e.src);
+      if(im){ if(ang) blendScaledRot(cv, im.data, im.w, im.h, cx, cy, w, h, op, ang);
+        else blendScaled(cv, im.data, im.w, im.h, cx-w/2, cy-h/2, w, h, op); }
+      else placeholder(cv, cx-w/2, cy-h/2, w, h);
       return;
     }
     if(t==='imagebar'){
