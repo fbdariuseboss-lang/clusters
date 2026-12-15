@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.15)');
+DBG('main.js incarcat (v0.4.16)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -55,6 +55,10 @@ function byId(id){ var a=data.designs||[]; for(var i=0;i<a.length;i++) if(a[i].i
 var DM = { 1:5, 4:0, 7:2 };
 function gearNum(d){ if(typeof d.gear==='number') return d.gear; if(d.stage==='R')return -1; return 0; }
 function redlineFor(dz){ return ({petrol:7000,diesel:6000,hybrid:7000})[(dz&&dz.engine)||'petrol']; }
+/* valori demo pentru PREVIEW (thumbnail in launcher) - ca bordul sa arate "plin", ca in configurator */
+var THUMB_SIG = { viteza:120, turatie:3500, temp_apa:92, temp_ext:14, combustibil:62, treapta:5, treapta_manual:1, treapta_cutie:4,
+  putere:180, km:430, procent_baterie:70, kw_baterie:18, consum:8.4, consum_med:7.6, consum_tip:0, mod_condus:1, nume_strada:'bmwcodari.ro',
+  units:{ speed:'kmh', temp:'c', power:'hp', dist:'km' }, ora:{ h:14, m:30 } };
 
 /* ============================================================================
    MOTORUL: Car -> buildSig -> render_design -> cluster-render. Pornit o data
@@ -71,14 +75,22 @@ function startEngine(ctx){
 
   var engine = { curDesign:null, selectedId:null, boards: (data.designs||[]) };
   try { engine.selectedId = (JSON.parse(fs.readFileSync(SEL,'utf8'))||{}).id || null; } catch(e){}
+  /* PREVIEW: randeaza fiecare bord o data (cu valori demo) si tine imaginea in cache */
+  var tcv = new CanvasMod.Canvas(W, H);
+  engine.thumbs = {};
+  engine.thumbOf = function(b){
+    if(!b || !b.id) return null;
+    if(engine.thumbs[b.id]) return engine.thumbs[b.id];
+    try { R.render(tcv, b, THUMB_SIG); engine.thumbs[b.id] = tcv.d.slice(); return engine.thumbs[b.id]; }
+    catch(e){ return null; }
+  };
   function persistSel(){ try { fs.writeFileSync(SEL, JSON.stringify({ id: engine.selectedId })); } catch(e){ log.warn('selected: '+(e&&e.message||e)); } }
   function pickDesign(){
     var vin=(curVin||'').toUpperCase();
     for(var i=0;i<(data.vehicles||[]).length;i++){ var v=data.vehicles[i], want=(v.vin||'').toUpperCase();
       if(want&&vin&&(vin===want||vin.slice(-want.length)===want)) return v.design==='OFF'?null:(byId(v.design)||null); }
     if(engine.selectedId){ var s=byId(engine.selectedId); if(s) return s; }
-    if(data.active){ var d=byId(data.active); if(d) return d; }
-    return null;
+    return null;   // la instalare NU punem nimic automat (ignoram "active" din designs.json); userul alege din launcher
   }
   engine.curDesign = pickDesign();
   log.info('bmwcodari: bord ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
@@ -130,7 +142,7 @@ function startEngine(ctx){
 
   // apelat din launcher (start) la tap pe un bord
   engine.setSelected = function(id){
-    engine.selectedId = (id===engine.selectedId) ? null : id;   // re-tap pe cel activ = OFF
+    engine.selectedId = (id && id===engine.selectedId) ? null : (id||null);   // null sau re-tap pe activ = OFF
     persistSel();
     engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
     if(engine.curDesign && car){ try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){} }
@@ -175,6 +187,48 @@ function startEngine(ctx){
    LAUNCHER (ecran central) - desenat in start(), peste motor.
    ============================================================================ */
 function tw(c,s,sz){ try { return c.textWidth(s,sz,{font:'bold',literal:true}); } catch(e){ return s.length*sz*0.55; } }
+
+/* un card de bord cu PREVIEW (thumbnail) in partea de sus + nume/straturi dedesubt */
+function drawBoardCard(c, engine, b, x, y, cw, ch){
+  var active=(b.id===engine.selectedId), pad=12, textH=52;
+  c.roundRect(x,y,cw,ch,16, active?PANEL_ACT:PANEL);
+  if(active) c.strokeRoundRect(x,y,cw,ch,16,3,RED); else c.strokeRoundRect(x,y,cw,ch,16,1,LINE);
+  // preview
+  var tx=x+pad, ty=y+pad, tW=cw-2*pad, tH=ch-pad-textH-pad;
+  if(tH>24 && tW>24){
+    c.fillRect(tx,ty,tW,tH,[0,0,0,255]);
+    var buf=engine.thumbOf(b);
+    if(buf){ try { c.drawImage(buf, 1920, 720, tx, ty, tW, tH); } catch(e){} }
+    c.strokeRoundRect(tx,ty,tW,tH,4,1,LINE);
+  }
+  var nm=(b.name||b.id); if(nm.length>24) nm=nm.slice(0,23)+'…';
+  c.text(nm, x+pad, y+ch-20, 25, INK, {font:'bold',literal:true});
+  var sub=((b.root||[]).length)+' straturi';
+  c.text(sub, x+cw-pad-tw(c,sub,17)-2, y+ch-22, 17, MUT, {font:'label',literal:true});
+  if(active){
+    c.roundRect(x+cw-124, y+pad+6, 108, 32, 8, RED);
+    c.text('✓ ACTIV', x+cw-110, y+pad+28, 19, INK, {font:'bold',literal:true});
+  }
+  (function(id){ c.target(x,y,cw,ch, function(){ engine.setSelected(id); }, 'board:'+id, 14); })(b.id);
+}
+
+/* cardul OPRIT (fabrica) - deselecteaza orice bord */
+function drawOffCard(c, engine, x, y, cw, ch){
+  var active=!engine.selectedId;
+  c.roundRect(x,y,cw,ch,16, active?PANEL_ACT:PANEL);
+  if(active) c.strokeRoundRect(x,y,cw,ch,16,3,RED); else c.strokeRoundRect(x,y,cw,ch,16,1,LINE);
+  var cxp=x+cw/2, pc=active?RED:MUT, iy=y+ch/2-18, r=26;
+  c.arc(cxp, iy, r-5, r, 32, 328, pc);       // inel power cu pauza sus
+  c.fillRect(cxp-2, iy-r-3, 4, 17, pc);       // butonul (linia verticala)
+  var t1='OPRIT'; c.text(t1, cxp-tw(c,t1,26)/2, y+ch-54, 26, INK, {font:'bold',literal:true});
+  var t2='cluster din fabrica'; c.text(t2, cxp-tw(c,t2,17)/2, y+ch-26, 17, MUT, {font:'label',literal:true});
+  if(active){
+    c.roundRect(x+cw-124, y+18, 108, 32, 8, RED);
+    c.text('✓ ACTIV', x+cw-110, y+40, 19, INK, {font:'bold',literal:true});
+  }
+  c.target(x,y,cw,ch, function(){ engine.setSelected(null); }, 'board:OFF', 14);
+}
+
 function drawLauncher(c, engine){
   c.clear(BG);
   c.fillRect(0,0,1600,104,[26,26,26,255]);
@@ -184,28 +238,20 @@ function drawLauncher(c, engine){
   c.text('Alege bordul - apasa pentru a-l pune pe ceasuri', 40, 92, 20, MUT, {font:'label',literal:true});
 
   var boards = engine.boards || [];
-  if(!boards.length){ c.text('Niciun bord. Trimite din Configurator (buton UPDATE).', 40, 210, 26, [255,180,70,255], {font:'label',literal:true}); return; }
+  // primul card = OPRIT; apoi bordurile
+  var items = [{off:true}];
+  for(var k=0;k<Math.min(boards.length,8);k++) items.push({board:boards[k]});
 
-  var n=Math.min(boards.length,9), cols=3, rows=Math.ceil(n/cols);
-  var x0=40,y0=132,gap=22, areaW=1520, areaH=520-y0-18;
-  var cw=(areaW-gap*(cols-1))/cols, ch=(areaH-gap*(rows-1))/rows, big=ch>150;
+  var n=items.length, cols=3, rows=Math.ceil(n/cols);
+  var x0=40,y0=132,gap=22, areaW=1520, areaH=520-y0-16;
+  var cw=(areaW-gap*(cols-1))/cols, ch=(areaH-gap*(rows-1))/rows;
   for(var i=0;i<n;i++){
-    var b=boards[i], col=i%cols, row=(i/cols)|0;
-    var x=x0+col*(cw+gap), y=y0+row*(ch+gap), active=(b.id===engine.selectedId);
-    c.roundRect(x,y,cw,ch,16, active?PANEL_ACT:PANEL);
-    if(active) c.strokeRoundRect(x,y,cw,ch,16,3,RED); else c.strokeRoundRect(x,y,cw,ch,16,1,LINE);
-    var nm=(b.name||b.id); if(nm.length>22) nm=nm.slice(0,21)+'…';
-    c.text(nm, x+22, y+(big?60:44), big?30:25, INK, {font:'bold',literal:true});
-    c.text(((b.root||[]).length)+' straturi', x+22, y+(big?100:72), 18, MUT, {font:'label',literal:true});
-    if(active){
-      c.roundRect(x+cw-128, y+16, 112, 34, 8, RED);
-      c.text('✓ ACTIV', x+cw-114, y+40, 20, INK, {font:'bold',literal:true});
-    } else {
-      c.text('apasa pentru a activa', x+22, y+ch-18, 17, BLUE, {font:'label',literal:true});
-    }
-    (function(id){ c.target(x,y,cw,ch, function(){ engine.setSelected(id); }, 'board:'+id, 14); })(b.id);
+    var col=i%cols, row=(i/cols)|0;
+    var x=x0+col*(cw+gap), y=y0+row*(ch+gap);
+    if(items[i].off) drawOffCard(c, engine, x, y, cw, ch);
+    else drawBoardCard(c, engine, items[i].board, x, y, cw, ch);
   }
-  if(!engine.selectedId && !data.active) c.text('Niciun bord activ -> cluster din fabrica', 40, 512, 18, MUT, {font:'label',literal:true});
+  if(!boards.length) c.text('Niciun bord inca. Trimite din Configurator (buton UPDATE).', 40, 512, 18, [255,180,70,255], {font:'label',literal:true});
 }
 
 DBG('inainte de mgu.run');
