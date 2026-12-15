@@ -114,74 +114,83 @@ mgu.run({
     try { ctx.loop('MAIN', 4, function(){ var c=ctx.canvas(1600,520); drawLauncher(c); ctx.ui.image('MAIN_GFX', c); }); }
     catch(e){ log.warn('launcher: '+(e&&e.message||e)); }
 
-    /* ================= SEMNALE + RANDARE PE CLUSTER ================= */
-    var ext = { ambient:null, fuelL:null, rangeKm:null, drive:null, tempUnit:1 };
-    var extra = {
-      'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
-      'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
-      'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){ if(v&&v.actualValueModeDrivingExperience!=null)ext.drive=v.actualValueModeDrivingExperience; } },
-      'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ if(v&&v.unitOfMeasurementTemperature!=null)ext.tempUnit=v.unitOfMeasurementTemperature; }, '$pollMs':10000 }
-    };
-
-    var car = new Car(ctx, ['rpm','speed','temps','gear','torque'], extra);
-    car.setRedline(redlineFor(curDesign));
-
-    function buildSig(d){
-      var now=new Date();
-      var torque=(typeof d.torque==='number')?d.torque:0, rpm=d.rpm||0;
-      var kw = Math.max(0, torque*rpm/9549);
-      var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL)) : (d.demo? 60 : 0);
-      var driveIdx = (ext.drive!=null && DM[ext.drive]!=null)? DM[ext.drive] : 0;
-      var prog = 0;
-      if(d.stage==='R') prog=3; else if(d.stage==='N'||d.stage==='P') prog=2;
-      else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;
-      var gn=gearNum(d), cutie=0;
-      if(d.stage==='R') cutie=8; else if(gn>=1&&gn<=8) cutie=gn-1; else cutie=0;
-      return {
-        viteza: d.speed||0, turatie: rpm,
-        temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
-        temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
-        combustibil: fuelPct, treapta: gearNum(d), treapta_manual: prog, treapta_cutie: cutie,
-        putere: kw, km: (ext.rangeKm!=null? ext.rangeKm : 0),
-        procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
-        mod_condus: driveIdx, nume_strada: '',
-        units: { speed:'kmh', temp:(ext.tempUnit===0?'f':'c'), power:'hp', dist:'km' },
-        ora: { h: now.getHours(), m: now.getMinutes() }
-      };
-    }
-
-    /* ---- harta Waze (fereastra gazduita in bord) ---- */
-    var layer=0, last=0, cr=null;
-    var waze = null, mapHosted=false;
-    if(Waze){ try { waze = new Waze({ dataDir: ctx.dataDir }, log, function(){}); waze.start(); } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; } }
+    /* ===== SEMNALE + RANDARE PE CLUSTER (IZOLAT) =====
+       Tot subsistemul cluster-render/car/waze e invelit in try/catch si are
+       handler de 'error', ca sa nu poata arunca niciodata o exceptie
+       neprinsa (kit-ul face uncaughtException -> exit(1), adica app ucis
+       inainte sa se incarce ecranul). Daca pica aici, ecranul-launcher ramane. */
+    var car=null, buildSig=null, cr=null, waze=null, layer=0, last=0, mapHosted=false;
     function rehostMap(){
-      if(!waze || !cr) return;
+      if(!waze || !cr || !buildSig) return;
       var mr=null; try { if(curDesign) mr=R.mapRect(curDesign, buildSig({demo:false})); } catch(e){}
-      waze.want(!!mr);
+      try { waze.want(!!mr); } catch(e){}
       if(cr.ready && cr.hostLayers){
         try {
           if(mr){ cr.host('panel', { target:'map', x:mr.x, y:mr.y, w:mr.w, h:mr.h }); mapHosted=true; }
-          else if(mapHosted){ cr.unhost && cr.unhost('map'); mapHosted=false; }
+          else if(mapHosted){ if(cr.unhost) cr.unhost('map'); mapHosted=false; }
         } catch(e){ log.warn('host: '+(e&&e.message||e)); }
       }
     }
+    try {
+      var ext = { ambient:null, fuelL:null, rangeKm:null, drive:null, tempUnit:1 };
+      var extra = {
+        'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
+        'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
+        'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){ if(v&&v.actualValueModeDrivingExperience!=null)ext.drive=v.actualValueModeDrivingExperience; } },
+        'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ if(v&&v.unitOfMeasurementTemperature!=null)ext.tempUnit=v.unitOfMeasurementTemperature; }, '$pollMs':10000 }
+      };
 
-    cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
-    cr.on('ready', function(){
-      layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
-      log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
-      if(waze){ try { waze.hosting(cr.hostLayers===true); rehostMap(); } catch(e){ log.warn('waze host: '+(e&&e.message||e)); } }
-    });
-    cr.on('hosting', function(target, ev){ if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); });
-    cr.connect();
+      buildSig = function(d){
+        var now=new Date();
+        var torque=(typeof d.torque==='number')?d.torque:0, rpm=d.rpm||0;
+        var kw = Math.max(0, torque*rpm/9549);
+        var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL)) : (d.demo? 60 : 0);
+        var driveIdx = (ext.drive!=null && DM[ext.drive]!=null)? DM[ext.drive] : 0;
+        var prog = 0;
+        if(d.stage==='R') prog=3; else if(d.stage==='N'||d.stage==='P') prog=2;
+        else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;
+        var gn=gearNum(d), cutie=0;
+        if(d.stage==='R') cutie=8; else if(gn>=1&&gn<=8) cutie=gn-1; else cutie=0;
+        return {
+          viteza: d.speed||0, turatie: rpm,
+          temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
+          temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
+          combustibil: fuelPct, treapta: gearNum(d), treapta_manual: prog, treapta_cutie: cutie,
+          putere: kw, km: (ext.rangeKm!=null? ext.rangeKm : 0),
+          procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
+          mod_condus: driveIdx, nume_strada: '',
+          units: { speed:'kmh', temp:(ext.tempUnit===0?'f':'c'), power:'hp', dist:'km' },
+          ora: { h: now.getHours(), m: now.getMinutes() }
+        };
+      };
 
-    car.onSample(function(d){
-      var now=Date.now(); if(!layer||!cr.ready||now-last<PUSH_MS) return; last=now;
-      try {
-        if(curDesign) R.render(cv, curDesign, buildSig(d));
-        else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
-        cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
-      } catch(e){ log.warn('render: '+(e&&e.message||e)); }
-    });
+      car = new Car(ctx, ['rpm','speed','temps','gear','torque'], extra);
+      try { car.setRedline(redlineFor(curDesign)); } catch(e){}
+      if(car.on) car.on('error', function(e){ log.warn('car error: '+(e&&e.message||e)); });
+
+      if(Waze){ try { waze = new Waze({ dataDir: ctx.dataDir }, log, function(){}); waze.start(); } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; } }
+
+      cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
+      // ESENTIAL: fara handler de 'error', o eroare de socket arunca si ucide app-ul
+      cr.on('error', function(e){ log.warn('cluster-render error: '+(e&&e.message||e)); });
+      cr.on('ready', function(){
+        try {
+          layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
+          log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
+          if(waze){ waze.hosting(cr.hostLayers===true); rehostMap(); }
+        } catch(e){ log.warn('ready: '+(e&&e.message||e)); }
+      });
+      cr.on('hosting', function(target, ev){ try { if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); } catch(e){} });
+      cr.connect();
+
+      car.onSample(function(d){
+        var now=Date.now(); if(!layer||!cr.ready||now-last<PUSH_MS) return; last=now;
+        try {
+          if(curDesign) R.render(cv, curDesign, buildSig(d));
+          else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
+          cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
+        } catch(e){ log.warn('render: '+(e&&e.message||e)); }
+      });
+    } catch(e){ log.warn('cluster setup: '+(e&&e.message||e)); }
   }
 });
