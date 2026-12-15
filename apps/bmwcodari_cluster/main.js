@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.23)');
+DBG('main.js incarcat (v0.4.24)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -150,19 +150,70 @@ function startEngine(ctx){
   var layerShown = true;
   function showLayer(on){ if(layerShown===on || !cr || !layer) return; layerShown=on; try { cr.set(layer, { visible: on }); } catch(e){} }
 
+  /* ANTI-LAG. Vechea bucla redesena TOT bordul (1920x720) si impingea TOT cadrul
+     (5.5 MB) la cluster, la fiecare tic de FPS - chiar si cand nimic nu se schimba.
+     Pe MGU (CPU slab) + socket asta = lag ("se misca oribil"). Acum:
+       1) daca semnalele + bordul sunt identice cu cadrul anterior -> NU redesenam si
+          NU trimitem nimic (masina parcata nu mai e inundata cu 15 cadre/s inutile);
+       2) cand chiar se schimba ceva, trimitem DOAR dreptunghiul care s-a schimbat
+          (cr.pixels suporta rects), nu tot ecranul -> de cateva ori mai putini bytes. */
+  var lastBuf=null, lastKey='', fullIn=0;
+  function sigKey(s){
+    return engine.curDesign.id+'|'+[
+      s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
+      s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere),
+      s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
+      Math.round(s.consum_med*10), s.consum_tip, s.mod_condus, s._mapLive?1:0,
+      (s.units&&s.units.temp)||'c', s.ora.h, s.ora.m
+    ].join(',');
+  }
+  /* dreptunghiul care difera intre doua cadre (null = identice). Compara pe 32 biti/pixel. */
+  function dirtyRect(curU8, prevU8){
+    if((curU8.byteOffset & 3) || (prevU8.byteOffset & 3)) return { x:0, y:0, w:W, h:H }; // nealiniat -> full
+    var a=new Uint32Array(curU8.buffer, curU8.byteOffset, W*H);
+    var b=new Uint32Array(prevU8.buffer, prevU8.byteOffset, W*H);
+    var minX=W, minY=H, maxX=-1, maxY=-1;
+    for(var y=0;y<H;y++){ var base=y*W, rx0=W, rx1=-1;
+      for(var x=0;x<W;x++){ if(a[base+x]!==b[base+x]){ if(x<rx0)rx0=x; if(x>rx1)rx1=x; } }
+      if(rx1>=0){ if(y<minY)minY=y; if(y>maxY)maxY=y; if(rx0<minX)minX=rx0; if(rx1>maxX)maxX=rx1; }
+    }
+    if(maxY<0) return null;
+    return { x:minX, y:minY, w:maxX-minX+1, h:maxY-minY+1 };
+  }
+  /* bytes doar din dreptunghi, randurile unul dupa altul (formatul cerut de cr.pixels) */
+  function packRect(srcBuf, r){
+    var out=Buffer.allocUnsafe(r.w*r.h*4), o=0, rowBytes=r.w*4;
+    for(var y=0;y<r.h;y++){ var s=((r.y+y)*W + r.x)*4; srcBuf.copy(out, o, s, s+rowBytes); o+=rowBytes; }
+    return out;
+  }
+  engine.resetFrame = function(){ lastBuf=null; lastKey=''; fullIn=0; };  // forteaza cadru complet urmator
+
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
     if(!layer || !cr || !cr.ready) return;
     try {
-      if(engine.curDesign){
-        showLayer(true);
-        R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false }));
-        punchGearWindow(cv.d, W);
-        cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
-      } else {
+      if(!engine.curDesign){
         showLayer(false);   // OFF: layer ascuns -> cluster din fabrica 100% (BC, meniuri, treapta)
+        engine.resetFrame();
+        return;
       }
-    } catch(e){ log.warn('render: '+(e&&e.message||e)); }
+      showLayer(true);
+      var sig=buildSig(car ? car.data() : { demo:false });
+      var key=sigKey(sig);
+      if(key===lastKey && lastBuf) return;         // nimic nou -> fara redesen, fara trimitere
+      R.render(cv, engine.curDesign, sig);
+      punchGearWindow(cv.d, W);
+      var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
+      if(!lastBuf || --fullIn<=0){                  // primul cadru / resync periodic -> cadru complet
+        cr.pixels(layer, null, src); fullIn=45;      // resync la ~3s (siguranta anti-drift)
+      } else {
+        var r=dirtyRect(cv.d, lastBuf);
+        if(r) cr.pixels(layer, [r], packRect(src, r));  // doar ce s-a schimbat
+      }
+      if(!lastBuf) lastBuf=new Uint8Array(cv.d.length);
+      lastBuf.set(cv.d);
+      lastKey=key;
+    } catch(e){ log.warn('render: '+(e&&e.message||e)); engine.resetFrame(); }
   }
   /* FPS din setari (5/10/15/20/25). Masina PARCATA nu trimite sample-uri noi, deci
      fara un timer propriu bordul ar ingheta pe primul cadru. Timer-ul il tine viu,
@@ -200,10 +251,54 @@ function startEngine(ctx){
     engine.selectedId = (id && id===engine.selectedId) ? null : (id||null);   // null sau re-tap pe activ = OFF
     persistSel();
     engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
+    engine.resetFrame();   // bord schimbat -> urmatorul cadru trebuie trimis integral
     if(engine.curDesign && car){ try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){} }
     try { rehostMap(); } catch(e){ log.warn('rehost: '+(e&&e.message||e)); }
     log.info('bmwcodari: selectat ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
   };
+
+  /* ---- BORDURI LIVE ----
+     Masina are internet, deci luam designs.json direct din GitHub: bordurile noi apar
+     FARA reinstalare (push din Configurator -> apar pe masina in cateva minute).
+     Plasa: la net picat / JSON invalid ramanem pe ce aveam (pachet sau ultima copie buna).
+     Cererea NU trimite date personale (doar GET, User-Agent generic). */
+  var BOARDS_URL='https://raw.githubusercontent.com/fbdariuseboss-lang/clusters/main/apps/bmwcodari_cluster/designs.json';
+  var LIVE_PATH=(ctx.dataDir||'.')+'/designs_live.json';
+  function applyBoards(nd, srcLabel){
+    if(!nd || !Array.isArray(nd.designs) || !nd.designs.length) return false;
+    data.designs = nd.designs;
+    if(Array.isArray(nd.vehicles)) data.vehicles = nd.vehicles;
+    engine.boards = data.designs;
+    engine.thumbs = {};                                  // re-genereaza thumbnail-urile launcher-ului
+    if(engine.selectedId && !byId(engine.selectedId)){ engine.selectedId=null; persistSel(); }  // bordul ales a disparut din repo
+    engine.curDesign = pickDesign();
+    engine.resetFrame();
+    try { rehostMap(); } catch(e){}
+    DBG('borduri '+srcLabel+': '+data.designs.length+' (activ: '+(engine.curDesign?engine.curDesign.id:'OFF')+')');
+    return true;
+  }
+  function fetchBoards(){
+    try {
+      var https=require('https');
+      var req=https.get(BOARDS_URL+'?t='+Date.now(), { headers:{'User-Agent':'bmwcodari-cluster'} }, function(res){
+        if(res.statusCode!==200){ res.resume(); DBG('fetch borduri HTTP '+res.statusCode); return; }
+        var body=''; res.setEncoding('utf8');
+        res.on('data', function(c){ body+=c; if(body.length>12*1024*1024){ try{req.destroy();}catch(e){} } });
+        res.on('end', function(){
+          var nd=null; try { nd=JSON.parse(body); } catch(e){ DBG('fetch borduri JSON invalid'); return; }
+          if(applyBoards(nd, 'GitHub')){ try { fs.writeFileSync(LIVE_PATH, body); } catch(e){} }
+        });
+      });
+      req.setTimeout(8000, function(){ try{ req.destroy(); }catch(e){} });
+      req.on('error', function(e){ DBG('fetch borduri eroare: '+(e&&e.message||e)); });
+    } catch(e){ DBG('fetch borduri exc: '+(e&&e.message||e)); }
+  }
+  function startBoardSync(){
+    try { if(fs.existsSync(LIVE_PATH)){ applyBoards(JSON.parse(fs.readFileSync(LIVE_PATH,'utf8')), 'cache'); } } catch(e){}
+    fetchBoards();                                        // reimprospatare acum
+    try { var t=setInterval(fetchBoards, 180000); if(t.unref) t.unref(); } catch(e){}  // + la 3 min
+  }
+  engine.fetchBoards = fetchBoards;   // pt diagnostic / refresh manual
 
   try {
     car = new Car(ctx, ['rpm','speed','temps','gear','torque'], extra);
@@ -215,6 +310,7 @@ function startEngine(ctx){
     cr.on('ready', function(){
       try {
         layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
+        engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
         if(waze){ waze.hosting(cr.hostLayers===true); rehostMap(); }
       } catch(e){ log.warn('ready: '+(e&&e.message||e)); }
@@ -225,6 +321,7 @@ function startEngine(ctx){
     // randare la FPS ales: timer-ul e SINGURUL care deseneaza, la rata aleasa in Setari
     // (ia de fiecare data ultimele date prin car.data()), deci FPS-ul chiar controleaza updatul
     applyFps();
+    if(!global.__NO_LIVE){ try { startBoardSync(); } catch(e){ DBG('boardsync: '+(e&&e.message||e)); } }  // borduri live din GitHub
 
     try { process.on('exit', function(){ try { if(renderTimer) clearInterval(renderTimer); } catch(e){} try { if(waze) waze.stop(); } catch(e){} }); } catch(e){}
     DBG('motor pornit (cluster-render)');
