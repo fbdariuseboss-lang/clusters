@@ -51,8 +51,14 @@ module.exports = function (CanvasMod) {
   function gearLabel(v){ v=Math.round(v); if(v<=0)return 'P'; if(v===1)return 'D1'; return 'D'+v; }
 
   /* ---- tokeni (identic cu configuratorul) ---- */
+  /* EN -> canonic intern. Bordurile noi au tokeni EN; cele vechi raman pe cei RO. */
+  var CANON={ '%speed%':'%viteza%','%rpm%':'%turatie%','%coolant_temp%':'%temp_apa%','%outside_temp%':'%temp_ext%',
+    '%outside_temp_unit%':'%temperatura_afara%','%fuel%':'%combustibil%','%gear%':'%treapta%','%gear_mode%':'%treapta_manual%',
+    '%gear_number%':'%treapta_cutie%','%power%':'%putere%','%range%':'%km%','%driving_mode%':'%mod_condus%','%clock%':'%ora%',
+    '%unit_speed%':'%u_viteza%','%unit_temp%':'%u_temp%','%unit_power%':'%u_putere%','%unit_dist%':'%u_dist%' };
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
+    t=CANON[t]||t;
     switch(t){
       case '%viteza%': return String(Math.round(cSpeed(sig.viteza||0,u.speed)));
       case '%turatie%': return String(Math.round(sig.turatie||0));
@@ -80,7 +86,8 @@ module.exports = function (CanvasMod) {
       default: return t;
     }
   }
-  var TOKENS = ['%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%putere%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
+  var TOKENS = ['%speed%','%rpm%','%coolant_temp%','%outside_temp%','%outside_temp_unit%','%fuel%','%gear%','%gear_mode%','%gear_number%','%power%','%range%','%driving_mode%','%clock%','%unit_speed%','%unit_temp%','%unit_power%','%unit_dist%',
+    '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%putere%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   function applyTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
 
   /* ---- conditii ---- */
