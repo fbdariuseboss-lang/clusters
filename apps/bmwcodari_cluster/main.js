@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 /* ============================================================================
    bmwcodari.ro Clusters - main.js  (MGU ID7/ID8)
 
@@ -27,7 +27,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.20)');
+DBG('main.js incarcat (v0.4.21)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -144,13 +144,24 @@ function startEngine(ctx){
     for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
   }
 
+  /* Cand suntem pe OFF ascundem COMPLET layer-ul nostru (nu doar pixeli transparenti), ca
+     masina sa predea tot panoul fabricii: altfel masina crede ca inca detinem panoul si poate
+     ramane patratul negru al treptei SAU butonul BC / meniurile nu mai raspund. */
+  var layerShown = true;
+  function showLayer(on){ if(layerShown===on || !cr || !layer) return; layerShown=on; try { cr.set(layer, { visible: on }); } catch(e){} }
+
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
     if(!layer || !cr || !cr.ready) return;
     try {
-      if(engine.curDesign){ R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false })); punchGearWindow(cv.d, W); }
-      else cv.d.fill(0);                 // OFF: panou transparent -> cluster din fabrica
-      cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
+      if(engine.curDesign){
+        showLayer(true);
+        R.render(cv, engine.curDesign, buildSig(car ? car.data() : { demo:false }));
+        punchGearWindow(cv.d, W);
+        cr.pixels(layer, null, Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length));
+      } else {
+        showLayer(false);   // OFF: layer ascuns -> cluster din fabrica 100% (BC, meniuri, treapta)
+      }
     } catch(e){ log.warn('render: '+(e&&e.message||e)); }
   }
   /* FPS din setari (5/10/15/20/25). Masina PARCATA nu trimite sample-uri noi, deci
@@ -240,13 +251,13 @@ function drawBoardCard(c, engine, b, x, y, cw, ch){
     if(buf){ try { c.drawImage(buf, 1920, 720, tx, ty, tW, tH); } catch(e){} }
     c.strokeRoundRect(tx,ty,tW,tH,4,1,LINE);
   }
-  var nm=(b.name||b.id); if(nm.length>24) nm=nm.slice(0,23)+'…';
+  var nm=(b.name||b.id); if(nm.length>24) nm=nm.slice(0,23)+'â€¦';
   c.text(nm, x+pad, y+ch-20, 25, INK, {font:'bold',literal:true});
   var sub=((b.root||[]).length)+' straturi';
   c.text(sub, x+cw-pad-tw(c,sub,17)-2, y+ch-22, 17, MUT, {font:'label',literal:true});
   if(active){
     c.roundRect(x+cw-124, y+pad+6, 108, 32, 8, RED);
-    c.text('✓ ACTIV', x+cw-110, y+pad+28, 19, INK, {font:'bold',literal:true});
+    c.text('âœ“ ACTIV', x+cw-110, y+pad+28, 19, INK, {font:'bold',literal:true});
   }
   (function(id){ c.target(x,y,cw,ch, function(){ engine.setSelected(id); }, 'board:'+id, 14); })(b.id);
 }
@@ -263,7 +274,7 @@ function drawOffCard(c, engine, x, y, cw, ch){
   var t2='cluster din fabrica'; c.text(t2, cxp-tw(c,t2,17)/2, y+ch-26, 17, MUT, {font:'label',literal:true});
   if(active){
     c.roundRect(x+cw-124, y+18, 108, 32, 8, RED);
-    c.text('✓ ACTIV', x+cw-110, y+40, 19, INK, {font:'bold',literal:true});
+    c.text('âœ“ ACTIV', x+cw-110, y+40, 19, INK, {font:'bold',literal:true});
   }
   c.target(x,y,cw,ch, function(){ engine.setSelected(null); }, 'board:OFF', 14);
 }
