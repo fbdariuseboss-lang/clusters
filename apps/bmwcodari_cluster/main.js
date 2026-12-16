@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.30)');
+DBG('main.js incarcat (v0.4.31)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -169,19 +169,16 @@ function startEngine(ctx){
 
   var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
 
-  /* PATRATUL NEGRU AL TREPTEI: cand overlay-ul nostru acopera slotul de treapta al BMW-ului,
-     BMW deseneaza acolo un patrat negru (asa apare pe orice bord, indiferent de tema). Solutia e
-     exact ca la bimmer-lab Cluster Themes: lasam o FEREASTRA transparenta peste litera treptei,
-     ca BMW sa-si deseneze singur treapta acolo, fara patrat. Coordonate masurate din poze (shared/
-     visible.js: patratul BMW la x1406..1597, y342..419); punem o mica margine ca sa fie sigur descoperit.
-     (Pe masini M / G22 BMW poate desena totusi 1-2 patrate chiar descoperit - issues #11/#1; daca raman,
-     se ajusteaza dreptunghiul de mai jos.) */
-  var GEAR_WIN = { x:1398, y:334, w:208, h:94 };
-  function punchGearWindow(buf, W2){
-    var x0=GEAR_WIN.x, y0=GEAR_WIN.y, x1=GEAR_WIN.x+GEAR_WIN.w, y1=GEAR_WIN.y+GEAR_WIN.h;
-    if(x0<0)x0=0; if(y0<0)y0=0; if(x1>W2)x1=W2; if(y1>H)y1=H;
-    for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
-  }
+  /* CUTIA NEAGRA (patratul negru care apare pe borduri custom, pe masini M / G22):
+     BMW deseneaza cutia neagra (pozitia veche masurata: x1406..1597, y342..419, chiar DOUA pe M/G22)
+     cat timp overlay-ul nostru ii acopera LITERA DE TREAPTA din BANDA DE JOS. Solutia testata pe
+     masina la bimmer-lab (shared/visible.js + hud.js, "Leave BMW's bottom strip clear" / keepStrip):
+     lasam BANDA DE JOS libera (y >= STRIP_TOP, transparent), ca BMW sa-si arate singur ceasul /
+     treapta / range / temperatura acolo -> cutia nu mai apare. Masca se aplica in motor (render_design:
+     design._stripTop). Vechea varianta (fereastra doar peste cutie) NU ajuta pe M/G22 - de aceea revenea. */
+  var STRIP_TOP = 660;   // banda de jos a BMW incepe la ~y660 (bimmer-lab: backdrop-ul temei se termina la 660)
+  function keepStripOn(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('banda_jos')) !== 'off'; } catch(e){ return true; } }
+  var stripTopCur = keepStripOn() ? STRIP_TOP : null;
 
   /* Cand suntem pe OFF ascundem COMPLET layer-ul nostru (nu doar pixeli transparenti), ca
      masina sa predea tot panoul fabricii: altfel masina crede ca inca detinem panoul si poate
@@ -247,6 +244,7 @@ function startEngine(ctx){
         return;
       }
       showLayer(true);
+      engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       var sig=buildSig(car ? car.data() : { demo:false });
       var key=sigKey(sig);
       if(key===lastKey && incrState.ready){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
@@ -254,7 +252,7 @@ function startEngine(ctx){
       // RANDARE INCREMENTALA: recompune DOAR regiunile straturilor schimbate. Pe borduri cu
       // imagini statice mari (fundaluri 1930x724) castigul e urias: nu le mai redesenam integral
       // la fiecare cadru, doar in zona acelor/numerelor care se misca. cv.d ramane compozit corect.
-      // NU mai "gaurim" fereastra de treapta: pixelii opaci ai designului umplu zona (fara cutie neagra).
+      // Cutia neagra: motorul lasa banda de jos a BMW libera (design._stripTop) -> fara patrat pe M/G22.
       var res;
       try { res = R.renderIncremental(cv, engine.curDesign, sig, incrState); }
       catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; incrState={}; }
@@ -287,7 +285,10 @@ function startEngine(ctx){
     renderTimer = setInterval(renderNow, Math.round(1000/f));
     DBG('FPS = ' + f);
   }
-  try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){ if(k==='fps') applyFps(); }); } catch(e){}
+  try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
+    if(k==='fps') applyFps();
+    if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
+  }); } catch(e){}
   engine.renderNow = renderNow;   // pentru teste/diagnostic
 
   function rehostMap(){
@@ -371,7 +372,7 @@ function startEngine(ctx){
     try { if(incrState && incrState.leaves){ D=incrState.leaves.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.30');
+    L.push('bmwcodari loguri '+code+'  v0.4.31');
     L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
     L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
@@ -462,13 +463,13 @@ function drawBoardCard(c, engine, b, x, y, cw, ch){
     if(buf){ try { c.drawImage(buf, 1920, 720, tx, ty, tW, tH); } catch(e){} }
     c.strokeRoundRect(tx,ty,tW,tH,4,1,LINE);
   }
-  var nm=(b.name||b.id); if(nm.length>24) nm=nm.slice(0,23)+'â€¦';
+  var nm=(b.name||b.id); if(nm.length>24) nm=nm.slice(0,23)+'Ã¢â‚¬Â¦';
   c.text(nm, x+pad, y+ch-20, 25, INK, {font:'bold',literal:true});
   var sub=((b.root||[]).length)+' straturi';
   c.text(sub, x+cw-pad-tw(c,sub,17)-2, y+ch-22, 17, MUT, {font:'label',literal:true});
   if(active){
     c.roundRect(x+cw-124, y+pad+6, 108, 32, 8, RED);
-    c.text('âœ“ ACTIV', x+cw-110, y+pad+28, 19, INK, {font:'bold',literal:true});
+    c.text('Ã¢Å“â€œ ACTIV', x+cw-110, y+pad+28, 19, INK, {font:'bold',literal:true});
   }
   (function(id){ c.target(x,y,cw,ch, function(){ engine.setSelected(id); }, 'board:'+id, 14); })(b.id);
 }
@@ -485,7 +486,7 @@ function drawOffCard(c, engine, x, y, cw, ch){
   var t2='cluster din fabrica'; c.text(t2, cxp-tw(c,t2,17)/2, y+ch-26, 17, MUT, {font:'label',literal:true});
   if(active){
     c.roundRect(x+cw-124, y+18, 108, 32, 8, RED);
-    c.text('âœ“ ACTIV', x+cw-110, y+40, 19, INK, {font:'bold',literal:true});
+    c.text('Ã¢Å“â€œ ACTIV', x+cw-110, y+40, 19, INK, {font:'bold',literal:true});
   }
   c.target(x,y,cw,ch, function(){ engine.setSelected(null); }, 'board:OFF', 14);
 }

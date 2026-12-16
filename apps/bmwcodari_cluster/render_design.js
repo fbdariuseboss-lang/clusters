@@ -458,6 +458,7 @@ module.exports = function (CanvasMod) {
         st.keys[i]=leafKey(sig, st.leaves[i]); st.bbox[i]=leafBBox(cv, sig, st.leaves[i]);
         drawLayer(cv, sig, st.leaves[i]);
       }
+      maskRegion(cv, design, 0, 0, cv.w, cv.h);
       st.ready=true;
       return { full:true, rects:null };
     }
@@ -489,6 +490,7 @@ module.exports = function (CanvasMod) {
     if(area >= 0.90*cv.w*cv.h){
       cv.unclip(); cv.clear(bg);
       for(var f=0;f<n;f++) drawLayer(cv, sig, leaves[f]);
+      maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return { full:true, rects:null };
     }
     var rects=[];
@@ -497,6 +499,7 @@ module.exports = function (CanvasMod) {
       clearRegion(cv, D2.x0, D2.y0, D2.x1, D2.y1, bg);
       for(var m=0;m<n;m++){ var bb=st.bbox[m];
         if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawLayer(cv, sig, leaves[m]); }
+      maskRegion(cv, design, D2.x0, D2.y0, D2.x1, D2.y1);   // mastile raman transparente si dupa recompunere
       rects.push({ x:D2.x0, y:D2.y0, w:D2.x1-D2.x0, h:D2.y1-D2.y0 });
     }
     cv.unclip();
@@ -527,26 +530,38 @@ module.exports = function (CanvasMod) {
       }
       cv.d.set(c.base);                                   // fundalul static (copie rapida)
       for(var j=c.D;j<c.leaves.length;j++) drawLayer(cv, sig, c.leaves[j]);  // doar straturile dinamice
-      punchCutouts(cv, design);
+      maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return cv;
     }
 
     cv.clear(bg);
     renderNodes(cv, sig, root);
-    punchCutouts(cv, design);
+    maskRegion(cv, design, 0, 0, cv.w, cv.h);
     return cv;
   }
 
-  /* DECUPAJE: zonele marcate de user devin transparente (alpha 0), ca sa ramana clusterul
-     stock de pe fundal (ex. notificarile de jos). Coordonate in pixeli de panou (ca designul). */
-  function punchCutouts(cv, design){
-    var cs=design&&design.cutouts; if(!cs||!cs.length) return;
+  /* zeroeste (transparent) intersectia dreptunghiului [x0,y0,x1,y1] cu regiunea de clip [cx..] */
+  function zeroRect(buf, W, H, x0, y0, x1, y1, cx0, cy0, cx1, cy1){
+    x0=Math.max(x0,cx0,0); y0=Math.max(y0,cy0,0); x1=Math.min(x1,cx1,W); y1=Math.min(y1,cy1,H);
+    for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
+  }
+  /* MASTI (transparent -> clusterul STOCK de pe fundal ramane vizibil acolo), aplicate pe o regiune:
+     1) DECUPAJELE marcate de user in configurator (design.cutouts).
+     2) BANDA DE JOS a BMW (design._stripTop): pe masini M / G22 BMW deseneaza o "cutie neagra"
+        cat timp overlay-ul nostru ii acopera litera de treapta din banda de jos; daca lasam banda
+        libera (y>=_stripTop), BMW isi arata singur ceasul/treapta/range acolo si cutia nu mai apare
+        (solutia testata pe masina din bimmer-lab: "Leave BMW's bottom strip clear" / keepStrip,
+        vezi shared/visible.js + hud.js). Coordonate in pixeli de panou. */
+  function maskRegion(cv, design, cx0, cy0, cx1, cy1){
     var W=cv.w, H=cv.h, buf=cv.d;
-    for(var k=0;k<cs.length;k++){ var r=cs[k]; if(!r) continue;
-      var x0=Math.round(r.x), y0=Math.round(r.y), x1=x0+Math.round(r.w), y1=y0+Math.round(r.h);
-      if(x0<0)x0=0; if(y0<0)y0=0; if(x1>W)x1=W; if(y1>H)y1=H;
-      for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
+    if(cx0==null){ cx0=0; cy0=0; cx1=W; cy1=H; }
+    var cs=design&&design.cutouts;
+    if(cs) for(var k=0;k<cs.length;k++){ var r=cs[k]; if(!r) continue;
+      var x0=Math.round(r.x), y0=Math.round(r.y);
+      zeroRect(buf, W, H, x0, y0, x0+Math.round(r.w), y0+Math.round(r.h), cx0, cy0, cx1, cy1);
     }
+    var st=design&&design._stripTop;
+    if(st!=null && st<H) zeroRect(buf, W, H, 0, st, W, H, cx0, cy0, cx1, cy1);
   }
 
   /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
