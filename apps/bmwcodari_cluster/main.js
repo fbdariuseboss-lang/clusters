@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.29)');
+DBG('main.js incarcat (v0.4.30)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -196,7 +196,7 @@ function startEngine(ctx){
           NU trimitem nimic (masina parcata nu mai e inundata cu 15 cadre/s inutile);
        2) cand chiar se schimba ceva, trimitem DOAR dreptunghiul care s-a schimbat
           (cr.pixels suporta rects), nu tot ecranul -> de cateva ori mai putini bytes. */
-  var lastBuf=null, lastKey='', fullIn=0;
+  var incrState={}, lastKey='', fullIn=0;
   var ST={ frames:0, skips:0, sumMs:0, maxMs:0, fulls:0, parts:0, dirtySum:0, since:Date.now() };  // telemetrie lag
   engine.stats=ST;
   function sigKey(s){
@@ -227,7 +227,15 @@ function startEngine(ctx){
     for(var y=0;y<r.h;y++){ var s=((r.y+y)*W + r.x)*4; srcBuf.copy(out, o, s, s+rowBytes); o+=rowBytes; }
     return out;
   }
-  engine.resetFrame = function(){ lastBuf=null; lastKey=''; fullIn=0; };  // forteaza cadru complet urmator
+  /* mai multe dreptunghiuri: randurile fiecaruia, unul dupa altul (cr.pixels cu lista de rects) */
+  function packRects(srcBuf, rects){
+    var total=0, i; for(i=0;i<rects.length;i++) total+=rects[i].w*rects[i].h*4;
+    var out=Buffer.allocUnsafe(total), o=0;
+    for(i=0;i<rects.length;i++){ var r=rects[i], rowBytes=r.w*4;
+      for(var y=0;y<r.h;y++){ var s=((r.y+y)*W + r.x)*4; srcBuf.copy(out, o, s, s+rowBytes); o+=rowBytes; } }
+    return out;
+  }
+  engine.resetFrame = function(){ incrState={}; lastKey=''; fullIn=0; };  // forteaza cadru complet urmator
 
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
@@ -241,22 +249,24 @@ function startEngine(ctx){
       showLayer(true);
       var sig=buildSig(car ? car.data() : { demo:false });
       var key=sigKey(sig);
-      if(key===lastKey && lastBuf){ ST.skips++; return; }   // nimic nou -> fara redesen, fara trimitere
+      if(key===lastKey && incrState.ready){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
       var t0=Date.now();
-      R.render(cv, engine.curDesign, sig, { staticCache:true });   // nu redesena straturile statice la fiecare cadru
-      // NU mai "gaurim" fereastra de treapta pe borduri custom: pe panoul detinut de noi fabrica
-      // nu deseneaza acolo, deci gaura transparenta ramanea un PATRAT NEGRU. Lasam pixelii opaci
-      // ai designului sa umple zona; treapta o desenezi singur cu %treapta%. (bimmer-lab/apps nu
-      // foloseau codul asta, de aceea acolo nu aparea cutia neagra.)
+      // RANDARE INCREMENTALA: recompune DOAR regiunile straturilor schimbate. Pe borduri cu
+      // imagini statice mari (fundaluri 1930x724) castigul e urias: nu le mai redesenam integral
+      // la fiecare cadru, doar in zona acelor/numerelor care se misca. cv.d ramane compozit corect.
+      // NU mai "gaurim" fereastra de treapta: pixelii opaci ai designului umplu zona (fara cutie neagra).
+      var res;
+      try { res = R.renderIncremental(cv, engine.curDesign, sig, incrState); }
+      catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; incrState={}; }
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
-      if(!lastBuf || --fullIn<=0){                  // primul cadru / resync periodic -> cadru complet
-        cr.pixels(layer, null, src); fullIn=45; ST.fulls++;   // resync la ~3s (siguranta anti-drift)
-      } else {
-        var r=dirtyRect(cv.d, lastBuf);
-        if(r){ cr.pixels(layer, [r], packRect(src, r)); ST.parts++; ST.dirtySum+=r.w*r.h; }  // doar ce s-a schimbat
-      }
-      if(!lastBuf) lastBuf=new Uint8Array(cv.d.length);
-      lastBuf.set(cv.d);
+      if(res.full){                                 // primul cadru / bord nou -> trimite tot
+        cr.pixels(layer, null, src); fullIn=90; ST.fulls++;
+      } else if(--fullIn<=0){                        // resync periodic anti-drift (cv.d e deja corect)
+        cr.pixels(layer, null, src); fullIn=90; ST.fulls++;
+      } else if(res.rects && res.rects.length){     // doar regiunile schimbate
+        cr.pixels(layer, res.rects, packRects(src, res.rects)); ST.parts++;
+        for(var ri=0; ri<res.rects.length; ri++) ST.dirtySum += res.rects[ri].w*res.rects[ri].h;
+      } else { ST.skips++; }                         // schimbare de sig dar niciun strat vizibil afectat
       lastKey=key;
       var dt=Date.now()-t0; ST.frames++; ST.sumMs+=dt; if(dt>ST.maxMs) ST.maxMs=dt;
     } catch(e){ log.warn('render: '+(e&&e.message||e)); engine.resetFrame(); }
@@ -358,15 +368,15 @@ function startEngine(ctx){
     var S=ST, el=Math.max(0.001,(Date.now()-S.since)/1000);
     var sig=null; try { sig=buildSig(car?car.data():{demo:false}); } catch(e){}
     var d=engine.curDesign, D='?';
-    try { if(d && d._baseCache){ D=d._baseCache.D+'/'+d._baseCache.leaves.length; } } catch(e){}
+    try { if(incrState && incrState.leaves){ D=incrState.leaves.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.29');
+    L.push('bmwcodari loguri '+code+'  v0.4.30');
     L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
     L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
     L.push('cadre: desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts+' dreptunghi_med='+(S.parts?Math.round(S.dirtySum/S.parts):0)+'px');
-    L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' cache_static(D/total)='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
+    L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' frunze='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }

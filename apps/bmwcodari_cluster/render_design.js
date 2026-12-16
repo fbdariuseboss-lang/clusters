@@ -140,8 +140,8 @@ module.exports = function (CanvasMod) {
   function blendScaled(cv, src, sw, sh, x, y, w, h, op){
     op = (op==null?1:op);
     var dw=cv.w, dh=cv.h, d=cv.d;
-    var x0=Math.max(0,Math.round(x)), y0=Math.max(0,Math.round(y));
-    var x1=Math.min(dw,Math.round(x+w)), y1=Math.min(dh,Math.round(y+h));
+    var x0=Math.max(cv._cx0||0,Math.round(x)), y0=Math.max(cv._cy0||0,Math.round(y));
+    var x1=Math.min(cv._cx1==null?dw:cv._cx1,Math.round(x+w)), y1=Math.min(cv._cy1==null?dh:cv._cy1,Math.round(y+h));
     if(x1<=x0||y1<=y0||w<=0||h<=0) return;
     var fx=sw/w, fy=sh/h;
     for(var py=y0;py<y1;py++){
@@ -165,8 +165,8 @@ module.exports = function (CanvasMod) {
     var a=deg*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a), hw=w/2, hh=h/2;
     var ex=Math.abs(hw*ca)+Math.abs(hh*sa), ey=Math.abs(hw*sa)+Math.abs(hh*ca);
     var dw=cv.w, dh=cv.h, d=cv.d;
-    var x0=Math.max(0,Math.floor(cx-ex)), x1=Math.min(dw,Math.ceil(cx+ex));
-    var y0=Math.max(0,Math.floor(cy-ey)), y1=Math.min(dh,Math.ceil(cy+ey));
+    var x0=Math.max(cv._cx0||0,Math.floor(cx-ex)), x1=Math.min(cv._cx1==null?dw:cv._cx1,Math.ceil(cx+ex));
+    var y0=Math.max(cv._cy0||0,Math.floor(cy-ey)), y1=Math.min(cv._cy1==null?dh:cv._cy1,Math.ceil(cy+ey));
     for(var py=y0;py<y1;py++){ var ddy=py+0.5-cy;
       for(var px=x0;px<x1;px++){ var ddx=px+0.5-cx;
         var lx= ddx*ca + ddy*sa, ly=-ddx*sa + ddy*ca;   // rotatie inversa in spatiul imaginii
@@ -310,8 +310,8 @@ module.exports = function (CanvasMod) {
   /* decupeaza o gaura transparenta in panoul nostru: cluster-render gazduieste
      harta waze-on-cluster SUB panoul nostru, deci acolo trebuie sa fie strapuns */
   function punchHole(cv,ox,oy,w,h){
-    var x0=Math.max(0,Math.round(ox)), y0=Math.max(0,Math.round(oy));
-    var x1=Math.min(cv.w,Math.round(ox+w)), y1=Math.min(cv.h,Math.round(oy+h));
+    var x0=Math.max(cv._cx0||0,Math.round(ox)), y0=Math.max(cv._cy0||0,Math.round(oy));
+    var x1=Math.min(cv._cx1==null?cv.w:cv._cx1,Math.round(ox+w)), y1=Math.min(cv._cy1==null?cv.h:cv._cy1,Math.round(oy+h));
     var d=cv.d, W2=cv.w;
     for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=0;d[bi+1]=0;d[bi+2]=0;d[bi+3]=0; bi+=4; } }
   }
@@ -385,6 +385,124 @@ module.exports = function (CanvasMod) {
   }
   var _scratch=null;
 
+  /* ============================================================================
+     RANDARE INCREMENTALA (optimizare globala, pentru masina)
+     Nu redesenam tot panoul in fiecare cadru. Tinem cheia vizuala a fiecarui strat;
+     cand se schimba doar cateva (ex. acele de viteza/rpm), recompunem DOAR regiunea lor:
+     clip pe acel dreptunghi -> fundal -> redesenam straturile care ating regiunea, in
+     ordine. Rezultatul in regiune e IDENTIC la pixel cu render() complet (acelasi drawLayer).
+     Intoarce { full, rects } ca main.js sa trimita doar regiunile schimbate.
+     ============================================================================ */
+  function leafKey(sig, layer){
+    var e=effective(sig, layer);
+    if(e.visible===false || e._op<=0) return 'H';
+    var p=[layer.type||'', layer.shape||'', e._op, e._rot, e._scale, e._cx, e._cy, e._fill,
+           e.color||'', e.width||'', e.height||'', e.radius||'', e.thickness||'',
+           e.startAngle||'', e.sweep||'', e.ticks||'', e.dir||''];
+    if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
+    else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'');
+    return p.join('~');
+  }
+  function leafBBox(cv, sig, layer){
+    var e=effective(sig, layer);
+    if(e.visible===false || e._op<=0) return null;
+    var w=Math.abs((e.width||100)*e._scale), h=Math.abs((e.height||100)*e._scale);
+    var cx=e._cx, cy=e._cy, hx, hy;
+    if(layer.type==='text'){
+      var size=Math.abs((e.fontSize||40)*e._scale)||1;
+      var lines=String(applyTokens(sig, e.text||'')).split('\n'), tw=0;
+      try { for(var i=0;i<lines.length;i++){ var lw=cv.textWidth(lines[i], Math.round(size), {font:famOf(e), literal:true}); if(lw>tw)tw=lw; } } catch(_){ tw=w; }
+      // acopera orice aliniere (stanga/dreapta/centru) fara sa umfle la tot ecranul pt. texte mari:
+      // marginea maxima de o parte = max(w/2, tw-w/2, tw/2); + o bordura pt. anti-aliasing.
+      hx = Math.max(w/2, tw - w/2, tw/2) + size*0.5 + 12;
+      hy = Math.max(h/2, lines.length*size*1.15/2 + size*0.7) + 12;
+    } else if(layer.shape==='needle'){
+      var R=Math.max(h, w)+ (e.thickness||0) + 12; hx=R; hy=R;   // acul se intinde pe lungimea h
+    } else {
+      hx = hy = Math.sqrt(w*w+h*h)/2 + (e.thickness||0) + 12;    // orice cutie w x h rotita incape in raza hypot/2
+    }
+    return { x0:cx-hx, y0:cy-hy, x1:cx+hx, y1:cy+hy };
+  }
+  function clearRegion(cv, x0, y0, x1, y1, bg){
+    var c=rgba(bg), d=cv.d, W=cv.w, r=c[0], g=c[1], b=c[2], a=c[3];
+    for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=r; d[bi+1]=g; d[bi+2]=b; d[bi+3]=a; bi+=4; } }
+  }
+  /* imbina dreptunghiurile care se suprapun / sunt aproape (gap), apoi, daca sunt prea multe,
+     imbina perechile cu aria combinata minima pana raman maxN. Asa doua zone departate
+     (ex. ceasul stang si cel drept) raman SEPARATE -> nu recompunem fundalul dintre ele. */
+  function mergeRects(rects, maxN, gap){
+    gap=gap||0; var ch=true;
+    while(ch){ ch=false;
+      for(var i=0;i<rects.length;i++){ for(var j=i+1;j<rects.length;j++){ var a=rects[i], b=rects[j];
+        if(a.x0<=b.x1+gap && b.x0<=a.x1+gap && a.y0<=b.y1+gap && b.y0<=a.y1+gap){
+          a.x0=Math.min(a.x0,b.x0); a.y0=Math.min(a.y0,b.y0); a.x1=Math.max(a.x1,b.x1); a.y1=Math.max(a.y1,b.y1);
+          rects.splice(j,1); ch=true; j--; } } } }
+    while(rects.length>maxN){ var bi=0,bj=1,bc=1e18;
+      for(var p=0;p<rects.length;p++){ for(var q=p+1;q<rects.length;q++){ var A=rects[p],B=rects[q];
+        var ux0=Math.min(A.x0,B.x0),uy0=Math.min(A.y0,B.y0),ux1=Math.max(A.x1,B.x1),uy1=Math.max(A.y1,B.y1);
+        var cost=(ux1-ux0)*(uy1-uy0); if(cost<bc){bc=cost;bi=p;bj=q;} } }
+      var M=rects[bi],Nn=rects[bj]; M.x0=Math.min(M.x0,Nn.x0);M.y0=Math.min(M.y0,Nn.y0);M.x1=Math.max(M.x1,Nn.x1);M.y1=Math.max(M.y1,Nn.y1);
+      rects.splice(bj,1); }
+    return rects;
+  }
+  function renderIncremental(cv, design, sig, st){
+    var bg=(design&&design.background)||'#000000';
+    if(!design._annot){ annotate(design); design._annot=true; }
+    var root=design.root||[];
+    if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
+      st.design=design; st.w=cv.w; st.h=cv.h;
+      st.leaves=flattenLeaves(root, []);
+      st.keys=new Array(st.leaves.length); st.bbox=new Array(st.leaves.length);
+      cv.unclip(); cv.clear(bg);
+      for(var i=0;i<st.leaves.length;i++){
+        st.keys[i]=leafKey(sig, st.leaves[i]); st.bbox[i]=leafBBox(cv, sig, st.leaves[i]);
+        drawLayer(cv, sig, st.leaves[i]);
+      }
+      st.ready=true;
+      return { full:true, rects:null };
+    }
+    var leaves=st.leaves, n=leaves.length, dirties=[];
+    for(var j=0;j<n;j++){
+      var k=leafKey(sig, leaves[j]);
+      if(k!==st.keys[j]){
+        var ob=st.bbox[j], nb=leafBBox(cv, sig, leaves[j]);
+        var dx0=1e9,dy0=1e9,dx1=-1e9,dy1=-1e9;
+        if(ob){ dx0=Math.min(dx0,ob.x0); dy0=Math.min(dy0,ob.y0); dx1=Math.max(dx1,ob.x1); dy1=Math.max(dy1,ob.y1); }
+        if(nb){ dx0=Math.min(dx0,nb.x0); dy0=Math.min(dy0,nb.y0); dx1=Math.max(dx1,nb.x1); dy1=Math.max(dy1,nb.y1); }
+        if(dx1>dx0 && dy1>dy0) dirties.push({ x0:dx0, y0:dy0, x1:dx1, y1:dy1 });
+        st.keys[j]=k; st.bbox[j]=nb;
+      }
+    }
+    if(!dirties.length) return { full:false, rects:[] };
+    mergeRects(dirties, 8, 24);
+    // normalizeaza + arie totala
+    var out=[], area=0;
+    for(var r=0;r<dirties.length;r++){
+      var D=dirties[r];
+      D.x0=Math.max(0,Math.floor(D.x0)); D.y0=Math.max(0,Math.floor(D.y0));
+      D.x1=Math.min(cv.w,Math.ceil(D.x1)); D.y1=Math.min(cv.h,Math.ceil(D.y1));
+      if(D.x1>D.x0 && D.y1>D.y0){ out.push(D); area+=(D.x1-D.x0)*(D.y1-D.y0); }
+    }
+    if(!out.length) return { full:false, rects:[] };
+    // daca schimbarea acopera aproape tot panoul, randarea pe regiuni nu ajuta (si ar adauga overhead):
+    // fa un cadru complet curat (identic la pixel) si trimite-l intreg.
+    if(area >= 0.90*cv.w*cv.h){
+      cv.unclip(); cv.clear(bg);
+      for(var f=0;f<n;f++) drawLayer(cv, sig, leaves[f]);
+      return { full:true, rects:null };
+    }
+    var rects=[];
+    for(var i2=0;i2<out.length;i2++){ var D2=out[i2];
+      cv.clip(D2.x0, D2.y0, D2.x1, D2.y1);
+      clearRegion(cv, D2.x0, D2.y0, D2.x1, D2.y1, bg);
+      for(var m=0;m<n;m++){ var bb=st.bbox[m];
+        if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawLayer(cv, sig, leaves[m]); }
+      rects.push({ x:D2.x0, y:D2.y0, w:D2.x1-D2.x0, h:D2.y1-D2.y0 });
+    }
+    cv.unclip();
+    return { full:false, rects:rects };
+  }
+
   function render(cv, design, sig, opts){
     var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
@@ -409,12 +527,26 @@ module.exports = function (CanvasMod) {
       }
       cv.d.set(c.base);                                   // fundalul static (copie rapida)
       for(var j=c.D;j<c.leaves.length;j++) drawLayer(cv, sig, c.leaves[j]);  // doar straturile dinamice
+      punchCutouts(cv, design);
       return cv;
     }
 
     cv.clear(bg);
     renderNodes(cv, sig, root);
+    punchCutouts(cv, design);
     return cv;
+  }
+
+  /* DECUPAJE: zonele marcate de user devin transparente (alpha 0), ca sa ramana clusterul
+     stock de pe fundal (ex. notificarile de jos). Coordonate in pixeli de panou (ca designul). */
+  function punchCutouts(cv, design){
+    var cs=design&&design.cutouts; if(!cs||!cs.length) return;
+    var W=cv.w, H=cv.h, buf=cv.d;
+    for(var k=0;k<cs.length;k++){ var r=cs[k]; if(!r) continue;
+      var x0=Math.round(r.x), y0=Math.round(r.y), x1=x0+Math.round(r.w), y1=y0+Math.round(r.h);
+      if(x0<0)x0=0; if(y0<0)y0=0; if(x1>W)x1=W; if(y1>H)y1=H;
+      for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4; for(var x=x0;x<x1;x++){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; bi+=4; } }
+    }
   }
 
   /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
@@ -429,5 +561,5 @@ module.exports = function (CanvasMod) {
     return found;
   }
 
-  return { render: render, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
+  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
 };
