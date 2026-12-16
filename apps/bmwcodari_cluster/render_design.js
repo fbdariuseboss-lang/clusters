@@ -538,6 +538,12 @@ module.exports = function (CanvasMod) {
     var c=rgba(bg), d=cv.d, W=cv.w, r=c[0], g=c[1], b=c[2], a=c[3];
     for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=r; d[bi+1]=g; d[bi+2]=b; d[bi+3]=a; bi+=4; } }
   }
+  // copie rapida a unui dreptunghi dintr-un buffer in altul (fundal static -> panou)
+  function copyRegion(dst, src, x0, y0, x1, y1){
+    var W=dst.w, dd=dst.d, sd=src.d, rb=(x1-x0)*4;
+    for(var y=y0;y<y1;y++){ var o=(y*W+x0)*4; dd.set(sd.subarray(o, o+rb), o); }
+  }
+  function unitDynamic(unit){ for(var i=0;i<unit.length;i++) if(nodeDynamic(unit[i])) return true; return false; }
   /* imbina dreptunghiurile care se suprapun / sunt aproape (gap), apoi, daca sunt prea multe,
      imbina perechile cu aria combinata minima pana raman maxN. Asa doua zone departate
      (ex. ceasul stang si cel drept) raman SEPARATE -> nu recompunem fundalul dintre ele. */
@@ -564,13 +570,24 @@ module.exports = function (CanvasMod) {
     if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
       st.design=design; st.w=cv.w; st.h=cv.h;
       st.units=buildUnits(flattenLeaves(root, []));   // grupeaza clip-urile cu baza lor
-      st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length);
+      st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length); st.dyn=new Array(st.units.length);
       cv.unclip(); cv.clear(bg);
       for(var i=0;i<st.units.length;i++){
         st.keys[i]=unitKey(sig, st.units[i], q); st.bbox[i]=unitBBox(cv, sig, st.units[i]);
+        st.dyn[i]=unitDynamic(st.units[i]);
         drawUnit(cv, sig, st.units[i]);
       }
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
+      /* FUNDAL STATIC (optimizarea mare pe borduri cu imagini): compunem O DATA toate straturile
+         STATICE (fara bindings/conditii/text-token) intr-un buffer. Apoi fiecare regiune murdara
+         se reface prin COPIEREA fundalului (memcpy) + redesenarea DOAR a acelor/numerelor dinamice
+         -> nu mai redesenam fundalurile 1920x720 + inelele la fiecare cadru. */
+      if(st.staticCache){
+        if(!st.bg || st.bg.w!==cv.w || st.bg.h!==cv.h) st.bg=new CanvasMod.Canvas(cv.w, cv.h);
+        st.bg.unclip(); st.bg.clear(bg);
+        for(var s=0;s<st.units.length;s++){ if(!st.dyn[s]) drawUnit(st.bg, sig, st.units[s]); }
+        maskRegion(st.bg, design, 0, 0, cv.w, cv.h);
+      }
       st.ready=true;
       return { full:true, rects:null };
     }
@@ -605,12 +622,20 @@ module.exports = function (CanvasMod) {
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return { full:true, rects:null };
     }
+    var useBg = st.staticCache && st.bg;
     var rects=[];
     for(var i2=0;i2<out.length;i2++){ var D2=out[i2];
       cv.clip(D2.x0, D2.y0, D2.x1, D2.y1);
-      clearRegion(cv, D2.x0, D2.y0, D2.x1, D2.y1, bg);
-      for(var m=0;m<n;m++){ var bb=st.bbox[m];
-        if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawUnit(cv, sig, units[m]); }
+      if(useBg){
+        // fundalul static e gata compus -> doar il copiem, apoi desenam DOAR unitatile dinamice
+        copyRegion(cv, st.bg, D2.x0, D2.y0, D2.x1, D2.y1);
+        for(var m=0;m<n;m++){ if(!st.dyn[m]) continue; var bb=st.bbox[m];
+          if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawUnit(cv, sig, units[m]); }
+      } else {
+        clearRegion(cv, D2.x0, D2.y0, D2.x1, D2.y1, bg);
+        for(var m2=0;m2<n;m2++){ var bb2=st.bbox[m2];
+          if(bb2 && bb2.x1>D2.x0 && bb2.x0<D2.x1 && bb2.y1>D2.y0 && bb2.y0<D2.y1) drawUnit(cv, sig, units[m2]); }
+      }
       maskRegion(cv, design, D2.x0, D2.y0, D2.x1, D2.y1);   // mastile raman transparente si dupa recompunere
       rects.push({ x:D2.x0, y:D2.y0, w:D2.x1-D2.x0, h:D2.y1-D2.y0 });
     }
@@ -689,5 +714,9 @@ module.exports = function (CanvasMod) {
     return found;
   }
 
-  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES };
+  function clearImageCache(){ // la schimbarea bordului: elibereaza imaginile bordului vechi (memoria nu creste la nesfarsit)
+    for(var k in imgCache) delete imgCache[k];
+    _tmpA=null; _tmpB=null;
+  }
+  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache };
 };
