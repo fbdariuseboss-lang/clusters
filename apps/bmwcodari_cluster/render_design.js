@@ -458,20 +458,42 @@ module.exports = function (CanvasMod) {
       }
     }
   }
+  function zeroRectTmp(D, W, x0, y0, x1, y1){ for(var y=y0;y<y1;y++){ D.fill(0, (y*W+x0)*4, (y*W+x1)*4); } }
+  function sourceAtopRect(A, B, W, x0, y0, x1, y1){
+    for(var y=y0;y<y1;y++){ var i=(y*W+x0)*4, e=(y*W+x1)*4;
+      for(;i<e;i+=4){ var da=A[i+3]; if(da===0) continue; var sa=B[i+3]; if(sa===0) continue;
+        var s=sa/255, is=1-s; A[i]=B[i]*s+A[i]*is; A[i+1]=B[i+1]*s+A[i+1]*is; A[i+2]=B[i+2]*s+A[i+2]*is; } }
+  }
+  /* Rezultatul unui clip exista DOAR unde baza are pixeli (source-atop pastreaza alfa bazei).
+     Deci lucram doar in (bbox-ul bazei) ∩ (clip-ul curent al panoului), nu pe tot ecranul.
+     Inainte: 2 x fill(5.5MB) + sourceAtop + blend pe 1.4M pixeli LA FIECARE desen -> cel mai
+     mare cost pe borduri cu "highlight" pe cifre. Acum: doar dreptunghiul util. Identic la pixel. */
   function drawClipRun(cv, sig, unit){
     ensureTmp(cv.w, cv.h);
-    _tmpA.d.fill(0);                         // baza pe fundal transparent
-    drawLayer(_tmpA, sig, unit[0]);
+    var bb=leafBBox(cv, sig, unit[0]); if(!bb) return;
+    var W=cv.w, H=cv.h;
+    var x0=Math.max(cv._cx0||0, Math.floor(bb.x0)-2), y0=Math.max(cv._cy0||0, Math.floor(bb.y0)-2);
+    var x1=Math.min(cv._cx1==null?W:cv._cx1, Math.ceil(bb.x1)+2), y1=Math.min(cv._cy1==null?H:cv._cy1, Math.ceil(bb.y1)+2);
+    if(x1<=x0||y1<=y0) return;
+    zeroRectTmp(_tmpA.d, W, x0, y0, x1, y1); _tmpA.clip(x0, y0, x1, y1);
+    drawLayer(_tmpA, sig, unit[0]);                       // baza pe fundal transparent (doar in dreptunghi)
     for(var i=1;i<unit.length;i++){ if(unit[i].visible===false) continue;
-      _tmpB.d.fill(0); drawLayer(_tmpB, sig, unit[i]);
-      sourceAtop(_tmpA.d, _tmpB.d);          // stratul clip, decupat la alfa bazei
+      zeroRectTmp(_tmpB.d, W, x0, y0, x1, y1); _tmpB.clip(x0, y0, x1, y1);
+      drawLayer(_tmpB, sig, unit[i]);
+      sourceAtopRect(_tmpA.d, _tmpB.d, W, x0, y0, x1, y1);   // stratul clip, decupat la alfa bazei
     }
-    blendOverClipped(cv, _tmpA.d);           // rezultatul peste panou (respecta clip-ul regiunii)
+    _tmpA.unclip(); _tmpB.unclip();
+    var s0=cv._cx0, s1=cv._cy0, s2=cv._cx1, s3=cv._cy1;   // blend peste panou doar in dreptunghi
+    cv._cx0=x0; cv._cy0=y0; cv._cx1=x1; cv._cy1=y1;
+    blendOverClipped(cv, _tmpA.d);
+    cv._cx0=s0; cv._cy0=s1; cv._cx1=s2; cv._cy1=s3;
   }
   function drawUnit(cv, sig, unit){ if(unit.length===1) drawLayer(cv, sig, unit[0]); else drawClipRun(cv, sig, unit); }
   function hasClip(root){ var f=false; walk(root||[], function(n){ if(n && n.clip===true) f=true; }); return f; }
   function unitKey(sig, unit, q){ var s=leafKey(sig, unit[0], q); for(var i=1;i<unit.length;i++) s+='#'+leafKey(sig, unit[i], q); return s; }
   function unitBBox(cv, sig, unit){ var o=null;
+    // clip-run: rezultatul e inclus in alfa bazei -> bbox-ul bazei (nu cercul imaginii care se roteste peste ea)
+    if(unit.length>1){ var bb=leafBBox(cv, sig, unit[0]); return bb ? {x0:bb.x0-2, y0:bb.y0-2, x1:bb.x1+2, y1:bb.y1+2} : null; }
     for(var i=0;i<unit.length;i++){ var b=leafBBox(cv, sig, unit[i]); if(!b) continue;
       if(!o) o={x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1}; else { if(b.x0<o.x0)o.x0=b.x0; if(b.y0<o.y0)o.y0=b.y0; if(b.x1>o.x1)o.x1=b.x1; if(b.y1>o.y1)o.y1=b.y1; } }
     return o;
