@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.34)');
+DBG('main.js incarcat (v0.4.35)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -138,27 +138,35 @@ function startEngine(ctx){
   };
 
   function tzOffsetH(){ var h=parseFloat((ctx.settings&&ctx.settings.get&&ctx.settings.get('fus_orar'))); return isFinite(h)?h:2; }
+  // citeste o setare numerica (rezervor / HP / NM). Daca lipseste sau e invalida -> default.
+  function numSet(key, def){ try { var v=parseFloat(ctx.settings&&ctx.settings.get&&ctx.settings.get(key)); return (isFinite(v)&&v>0)?v:def; } catch(e){ return def; } }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
     var torque=(typeof d.torque==='number')?d.torque:0, rpm=d.rpm||0;
     var kw = Math.max(0, torque*rpm/9549);
-    var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL)) : (d.demo? 60 : 0);
+    // FUEL: fluidLevelFuelTank e in LITRI -> procent = litri / capacitate * 100. Capacitatea din Setari (default 60L).
+    var tankL = numSet('rezervor', 60);
+    var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL/tankL*100)) : (d.demo? 60 : 0);
+    var hpMax = numSet('hp', 400), nmMax = numSet('nm', 800);   // max-uri per masina (Setari)
     // prioritate: FES daca chiar raporteaza; altfel M Drive (masini M); altfel FES (Comfort); altfel 0
     var driveIdx = (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes
                  : (ext.driveM!=null) ? ext.driveM
                  : (ext.driveFes!=null ? ext.driveFes : 0);
-    var prog = 0;
-    if(d.stage==='R') prog=3; else if(d.stage==='N'||d.stage==='P') prog=2;
-    else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;
-    var gn=gearNum(d), cutie=0;
-    if(d.stage==='R') cutie=8; else if(gn>=1&&gn<=8) cutie=gn-1; else cutie=0;
+    // %gear_mode%: litera selectorului P/R/N/D/S/M (cod GEAR_MODE: D0 S1 N2 R3 M4 P5)
+    var stg=d.stage, prog;
+    if(stg==='P') prog=5; else if(stg==='R') prog=3; else if(stg==='N') prog=2;
+    else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;   // D sau mers inainte
+    var gn=gearNum(d);
+    // %gear_number%: treapta efectiva 1..8 DOAR cand mergi inainte; gol (0) in P / R / N
+    var cutie = (stg==='P'||stg==='R'||stg==='N') ? 0 : ((gn>=1&&gn<=8)? gn : 0);
     return {
       viteza: d.speed||0, turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
-      combustibil: fuelPct, treapta: gearNum(d), treapta_manual: prog, treapta_cutie: cutie,
-      putere: kw, km: (ext.rangeKm!=null? ext.rangeKm : 0),
+      combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
+      putere: kw, putere_max: hpMax/1.34102, cuplu: torque, cuplu_max: nmMax,
+      km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
       mod_condus: driveIdx, nume_strada: '',
       _mapLive: mapHosted,   // harta Waze chiar gazduita? daca nu -> placeholder "Loading waze ..."
@@ -208,7 +216,7 @@ function startEngine(ctx){
   function sigKey(s){
     return engine.curDesign.id+'|'+[
       s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
-      s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere),
+      s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere), Math.round(s.cuplu),
       s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
       Math.round(s.consum_med*10), s.consum_tip, s.mod_condus, s._mapLive?1:0,
       (s.units&&s.units.temp)||'c', s.ora.h, s.ora.m
@@ -291,18 +299,27 @@ function startEngine(ctx){
     if(!(n>=1 && n<=60)) n = 15;
     return n;
   }
+  /* BUCLA AUTO-RITMATA (nu setInterval): asteptam `interval` DUPA ce randarea s-a terminat, nu la
+     fiecare `interval` fix. Pe MGU o randare poate dura 100-700ms; cu setInterval apelurile se
+     ingramadeau (pile-up) si saturau bucla de evenimente -> "0 FPS" / blocaje / crash. Asa, dupa
+     fiecare cadru lasam o pauza garantata in care bucla respira (date masina, retea, GC). */
   function applyFps(){
     var f = fpsVal();
     if(f===curFps && renderTimer) return;
     curFps = f;
-    if(renderTimer){ clearInterval(renderTimer); renderTimer=null; }
-    renderTimer = setInterval(renderNow, Math.round(1000/f));
-    DBG('FPS = ' + f);
+    if(renderTimer){ clearTimeout(renderTimer); renderTimer=null; }
+    var interval = Math.max(1, Math.round(1000/f));
+    (function loop(){
+      try { renderNow(); } catch(e){ try{ log.warn('loop: '+(e&&e.message||e)); }catch(_){}; }
+      renderTimer = setTimeout(loop, interval);
+    })();
+    DBG('FPS = ' + f + ' (bucla auto-ritmata)');
   }
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
     if(k==='fps') applyFps();
     if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
     if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
+    if(k==='rezervor'||k==='hp'||k==='nm'){ engine.resetFrame(); }   // max-uri schimbate -> redeseneaza
   }); } catch(e){}
   engine.renderNow = renderNow;   // pentru teste/diagnostic
 
@@ -395,7 +412,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.34');
+    L.push('bmwcodari loguri '+code+'  v0.4.35');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -404,9 +421,15 @@ function startEngine(ctx){
     L.push('cadre: tic='+tot+' desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts);
     L.push('regiuni: dreptunghi_med='+dAvg+'px ('+dPct+'% din ecran)  rects/cadru='+fmt(S.parts?S.rectSum/S.parts:0,1)+'  cuantizare='+(curQuant?'FLUID':'exact'));
     L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' unitati='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
+    var rawD=null; try { rawD=car?car.data():null; } catch(e){}
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
+      // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
+      if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
+      L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
       L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }
+    // MEMORIE: daca RSS creste mereu -> scurgere/OOM = cauza crash-urilor
+    try { var mu=process.memoryUsage(); L.push('memorie: RSS='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'/'+Math.round(mu.heapTotal/1048576)+'MB ext='+Math.round((mu.external||0)/1048576)+'MB'); } catch(e){}
     L.push('(masoara de la ultimul raport; apasa iar dupa un drum pt. fereastra noua)');
     L.push('--- ultimele linii ---');
     var out=L.concat(DIAG_LINES.slice(-32)).join('\n');
