@@ -17,7 +17,7 @@
 
 var MAX_PIECES = 6;                       // 8 straturi pe conexiune: 1 baza + max 6 piese
 var MAX_ASSET_BYTES = 4.6 * 1024 * 1024;  // memorie de pixeli (serviciul numara de 2x) peste baza de ~11MB din 16MB
-var TICK_MS = 16, TAU_MS = 45, SEND_DEG = 0.08;
+var TICK_MS = 16, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
   '#ifdef GL_FRAGMENT_PRECISION_HIGH',
@@ -101,7 +101,7 @@ function createGpu(R, design, opts) {
 
   var G = {
     pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
-    live: false, failed: null, sent: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
+    live: false, failed: null, sent: 0, blocked: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
   var next = 0, timer = null, cr = null, getSig = null, lastTick = 0;
 
@@ -273,7 +273,7 @@ function createGpu(R, design, opts) {
       p.info = p.name + ' ' + p.quad.w + 'x' + p.quad.h + ' src=' + p.src.w + 'x' + p.src.h + (p.mask ? ' masca=' + p.mask.w + 'x' + p.mask.h : '');
       log('gpu strat ' + ref + ': ' + p.info);
       p.src = null; p.mask = null;      // clientul le tine pentru reconectare
-      p.cur = null; p.sentAng = null; p.sentOp = null;
+      p.cur = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
     }
     G.live = true; G.uploadedAt = Date.now(); G.prepMs += Date.now() - t;
     log('gpu LIVE: ' + list.length + ' piese, asseturi ' + (G.assetBytes / 1048576).toFixed(1) + 'MB, pregatire ' + G.prepMs + 'ms');
@@ -284,11 +284,16 @@ function createGpu(R, design, opts) {
   function tick() {
     try {
       var now = Date.now(), dt = lastTick ? now - lastTick : TICK_MS; lastTick = now;
-      var sig = getSig(), k = 1 - Math.exp(-dt / TAU_MS);
+      if (cr.blocked) { G.blocked++; return; }        // socketul e plin -> nu adunam coada; acul prinde din urma
+      var sig = getSig();
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         var e = R.effective(sig, p.leaf);
         var ang = e._rot || 0, op = e.visible === false ? 0 : e._op;
+        /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
+           sa nu mearga in trepte (tau mic) si nici sa ramana in urma (tau mare) */
+        if (p.tgt !== ang) { if (p.tgtAt) p.int = p.int * 0.7 + Math.min(300, now - p.tgtAt) * 0.3; p.tgt = ang; p.tgtAt = now; }
+        var k = 1 - Math.exp(-dt / Math.max(TAU_MS, Math.min(TAU_MAX, p.int * 0.55)));
         p.cur = (p.cur == null || Math.abs(ang - p.cur) < 0.05) ? ang : p.cur + (ang - p.cur) * k;
         if (p.sentAng == null || Math.abs(p.cur - p.sentAng) >= SEND_DEG || (p.cur === ang && p.sentAng !== ang)) {
           cr.uniform(p.ref, 'u_ang', [Math.round(p.cur * Math.PI / 180 * 100000) / 100000]); p.sentAng = p.cur; G.sent++;
