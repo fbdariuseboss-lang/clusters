@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.28)');
+DBG('main.js incarcat (v0.4.29)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -361,7 +361,7 @@ function startEngine(ctx){
     try { if(d && d._baseCache){ D=d._baseCache.D+'/'+d._baseCache.leaves.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.28');
+    L.push('bmwcodari loguri '+code+'  v0.4.29');
     L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
     L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
@@ -373,12 +373,20 @@ function startEngine(ctx){
     L.push('--- ultimele linii ---');
     return L.concat(DIAG_LINES.slice(-40)).join('\n');
   }
+  /* Arata raportul PE ECRAN (fara retea) ca userul sa-l fotografieze. Merge mereu,
+     chiar daca reteaua masinii nu rezolva ntfy.sh (whitelist DNS). */
+  engine.showLogs = function(){
+    var code=genCode();
+    engine.logReport = buildReport(code);
+    engine.logState = { sending:false, code:code, status:'Fotografiaza ecranul si trimite-mi poza:', at:Date.now() };
+  };
   engine.sendLogs = function(){
     if(engine.logState.sending) return;
     var code=genCode();
     engine.logState={ sending:true, code:null, status:'Se trimite...', at:Date.now() };
     DBG('trimit loguri -> cod '+code);
     var body=buildReport(code);
+    engine.logReport = body;   // mereu pe ecran ca fallback (poza), indiferent de retea
     if(global.__NO_LIVE){ engine.logState={ sending:false, code:code, status:'(test) netrimis', at:Date.now() }; return; }  // teste: fara retea
     try {
       var https=require('https');
@@ -390,7 +398,7 @@ function startEngine(ctx){
           if(res.statusCode===200) engine.logState={ sending:false, code:code, status:'Trimis! Spune-i codul.', at:Date.now() };
           else engine.logState={ sending:false, code:null, status:'Eroare HTTP '+res.statusCode, at:Date.now() };
         }); });
-      req.on('error', function(e){ engine.logState={ sending:false, code:null, status:'Eroare retea: '+(e&&e.message||e), at:Date.now() }; });
+      req.on('error', function(e){ engine.logState={ sending:false, code:null, status:'Reteaua masinii nu ajunge la ntfy. Fotografiaza ecranul de mai jos si trimite-mi poza:', at:Date.now() }; });
       req.setTimeout(10000, function(){ try{req.destroy();}catch(e){} });
       req.write(data); req.end();
     } catch(e){ engine.logState={ sending:false, code:null, status:'Eroare: '+(e&&e.message||e), at:Date.now() }; }
@@ -506,33 +514,36 @@ function drawLogs(c, engine){
   c.clear(BG);
   c.fillRect(0,0,1600,104,[26,26,26,255]); c.fillRect(0,104,1600,3,RED);
   c.text('Loguri / Diagnostic', 40, 60, 36, INK, {font:'bold',literal:true});
-  c.text('Trimite logurile catre suport; primesti un cod', 40, 90, 20, MUT, {font:'label',literal:true});
+  c.text('Trimite prin retea, SAU arata pe ecran si fa poza (merge mereu)', 40, 90, 20, MUT, {font:'label',literal:true});
   // buton Inapoi
   c.roundRect(1388, 32, 172, 56, 12, PANEL); c.strokeRoundRect(1388,32,172,56,12,1,LINE);
   c.text('< Inapoi', 1410, 68, 24, INK, {font:'bold',literal:true});
   c.target(1388,32,172,56, function(){ engine.ui.tab='boards'; }, 'logs:back', 10);
-  // buton mare TRIMITE
-  var st=engine.logState||{}, busy=!!st.sending, bx=40,by=160,bw=1520,bh=120;
+  var st=engine.logState||{}, busy=!!st.sending, bx=40,bw=1520;
+  // buton TRIMITE (retea)
+  var by=150,bh=92;
   c.roundRect(bx,by,bw,bh,16, busy?PANEL:RED);
-  var lbl=busy?'SE TRIMITE...':'TRIMITE LOGURILE';
-  c.text(lbl, bx+bw/2 - tw(c,lbl,42)/2, by+bh/2+15, 42, INK, {font:'bold',literal:true});
+  var lbl=busy?'SE TRIMITE...':'TRIMITE LOGURILE (retea)';
+  c.text(lbl, bx+bw/2 - tw(c,lbl,38)/2, by+bh/2+13, 38, INK, {font:'bold',literal:true});
   if(!busy) c.target(bx,by,bw,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
-  // rezultat / cod
-  var ry=by+bh+56;
-  if(st.code){
-    c.text('COD:', bx, ry, 28, MUT, {font:'bold',literal:true});
-    c.roundRect(bx+120, ry-44, 540, 72, 14, PANEL_ACT); c.strokeRoundRect(bx+120,ry-44,540,72,14,2,RED);
-    c.text(st.code, bx+148, ry+16, 56, INK, {font:'bold',literal:true});
-    c.text('Spune-mi acest cod ca sa vad logurile.', bx, ry+66, 22, MUT, {font:'label',literal:true});
-  } else if(st.status){
-    c.text(st.status, bx, ry, 26, (String(st.status).indexOf('Eroare')>=0?[255,120,90,255]:MUT), {font:'label',literal:true});
-  } else {
-    c.text('Apasa butonul; vei primi un cod de 6 caractere.', bx, ry, 24, MUT, {font:'label',literal:true});
+  // buton ARATA PE ECRAN (fara retea -> poza)
+  var b2y=by+bh+14, b2h=74;
+  c.roundRect(bx,b2y,bw,b2h,14, PANEL_ACT); c.strokeRoundRect(bx,b2y,bw,b2h,14,2,RED);
+  var l2='ARATA PE ECRAN (fa poza)';
+  c.text(l2, bx+bw/2 - tw(c,l2,32)/2, b2y+b2h/2+11, 32, INK, {font:'bold',literal:true});
+  c.target(bx,b2y,bw,b2h, function(){ engine.showLogs(); }, 'logs:show', 10);
+  // status
+  var ry=b2y+b2h+32;
+  if(st.status){ var warn=(String(st.status).indexOf('Eroare')>=0||String(st.status).indexOf('nu ')>=0||String(st.status).indexOf('Fotograf')>=0);
+    c.text(st.status, bx, ry, 22, (warn?[255,170,80,255]:MUT), {font:'label',literal:true}); }
+  else { c.text('Daca reteaua da eroare, apasa "ARATA PE ECRAN" si trimite-mi poza.', bx, ry, 22, MUT, {font:'label',literal:true}); }
+  // raport pe ecran (fotografiabil) - telemetria e in primele linii
+  var rep=engine.logReport;
+  if(rep){ var lines=String(rep).split('\n'); var yy=ry+28, lh=25, max=Math.floor((708-yy)/lh);
+    var shown=Math.min(lines.length,max);
+    c.fillRect(bx, yy-6, bw, shown*lh+12, [12,12,14,255]); c.strokeRoundRect(bx,yy-6,bw,shown*lh+12,2,1,LINE);
+    for(var i=0;i<shown;i++){ c.text(lines[i], bx+14, yy+i*lh+17, 18, i===0?RED:INK, {font:'label',literal:true}); }
   }
-  // rezumat telemetrie jos
-  var S=engine.stats; if(S){ var el=Math.max(0.001,(Date.now()-S.since)/1000);
-    c.text('fps real ~'+(S.frames/el).toFixed(1)+'   randare medie '+(S.frames?(S.sumMs/S.frames).toFixed(0):0)+'ms   cadre sarite '+S.skips,
-      bx, 500, 20, MUT, {font:'label',literal:true}); }
 }
 
 DBG('inainte de mgu.run');
