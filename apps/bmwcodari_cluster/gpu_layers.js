@@ -53,6 +53,74 @@ var FS = [
   '}'
 ].join('\n');
 
+/* BARA M: forma e calculata in shader din colturi (ZERO memorie de imagine); la miscare trimitem doar u_tip.
+   Aceeasi formula ca drawMbar din render_design.js. */
+var BAR_FS = [
+  '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+  'precision highp float;',
+  '#else',
+  'precision mediump float;',
+  '#endif',
+  'varying vec2 v_uv;',
+  'uniform vec2 u_size;',
+  'uniform vec4 u_a01, u_a23, u_a45, u_b01, u_b23, u_b45;',
+  'uniform vec3 u_c1, u_c2, u_ct;',
+  'uniform vec4 u_fill;',   // jos, sus, stralucire, opacitate
+  'uniform vec2 u_mark;',   // grosimea liniei, cat iese in afara
+  'uniform vec2 u_ext;',    // susul si josul benzii
+  'uniform float u_tip;',
+  'float seg(float y, vec2 p, vec2 q, float x) {',
+  '    if (y < q.y) return q.x;',
+  '    if (y < p.y && p.y > q.y) return mix(p.x, q.x, (p.y - y) / (p.y - q.y));',
+  '    return x;',
+  '}',
+  'float edge(float y, vec4 p01, vec4 p23, vec4 p45) {',
+  '    float x = p01.x;',
+  '    x = seg(y, p01.xy, p01.zw, x);',
+  '    x = seg(y, p01.zw, p23.xy, x);',
+  '    x = seg(y, p23.xy, p23.zw, x);',
+  '    x = seg(y, p23.zw, p45.xy, x);',
+  '    x = seg(y, p45.xy, p45.zw, x);',
+  '    return x;',
+  '}',
+  'void main() {',
+  '    vec2 p = v_uv * u_size;',
+  '    float top = u_ext.x, bot = u_ext.y, half_ = u_mark.x * 0.5;',
+  '    float vc = clamp(min(p.y + 0.5, bot) - max(p.y - 0.5, max(u_tip, top)), 0.0, 1.0);',
+  '    float lc = u_mark.x > 0.0 ? clamp(min(p.y + 0.5, u_tip + half_) - max(p.y - 0.5, u_tip - half_), 0.0, 1.0) : 0.0;',
+  '    if (vc <= 0.0 && lc <= 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    float xa = edge(p.y, u_a01, u_a23, u_a45), xb = edge(p.y, u_b01, u_b23, u_b45);',
+  '    float lo = min(xa, xb), hi = max(xa, xb);',
+  '    float hc = clamp(min(p.x + 0.5, hi) - max(p.x - 0.5, lo), 0.0, 1.0);',
+  '    float u = xb != xa ? clamp((p.x - xa) / (xb - xa), 0.0, 1.0) : 0.0;',
+  '    float ty = clamp((bot - p.y) / max(1.0, bot - top), 0.0, 1.0);',
+  '    float gl = u_fill.z > 0.0 ? clamp(1.0 - (p.y - u_tip) / u_fill.z, 0.0, 1.0) * 0.6 : 0.0;',
+  '    vec3 col = mix(mix(u_c1, u_c2, u), u_ct, gl);',
+  '    float fa = mix(u_fill.x, u_fill.y, ty) * hc * vc;',
+  '    float la = clamp(min(p.x + 0.5, hi + u_mark.y) - max(p.x - 0.5, lo - u_mark.y), 0.0, 1.0) * lc;',
+  '    float a = la + fa * (1.0 - la);',
+  '    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    gl_FragColor = vec4((u_ct * la + col * fa * (1.0 - la)) / a, a * u_fill.w);',
+  '}'
+].join('\n');
+
+function barCandidate(n) {
+  if (!n || n.type !== 'mbar' || n.visible === false || n.clip) return false;
+  if (!n.a || !n.b || n.a.length < 2 || n.b.length < 2 || n.a.length > 6 || n.b.length > 6) return false;
+  var i, b = n.bindings || [], c = n.conditions || [];
+  for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
+  for (i = 0; i < c.length; i++) if (!okKeys(c[i].then || {}, ['opacity', 'visible', 'color', 'color2', 'tipColor'])) return false;
+  return true;
+}
+/* stratul GPU sta PESTE baza: daca ceva de deasupra barei o atinge, bara ramane in stratul de pixeli */
+function covered(bar, above, cutouts) {
+  function box(x, y, w, h) { return [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; }
+  var a = box(bar.cx || 0, bar.cy || 0, bar.width || 0, bar.height || 0);
+  function hits(b) { return b[0] < a[2] && b[2] > a[0] && b[1] < a[3] && b[3] > a[1]; }
+  if ((cutouts || []).some(function (r) { return r && hits([r.x, r.y, r.x + r.w, r.y + r.h]); })) return true;
+  return above.some(function (n) { return n.visible !== false && n.type !== 'mbar' && hits(box(n.cx || 0, n.cy || 0, n.width || 0, n.height || 0)); });
+}
+
 function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) return false; return true; }
 
 /* un strat poate merge pe GPU: imagine care se ROTESTE, fara alte animatii care i-ar schimba forma */
@@ -135,6 +203,7 @@ function createGpu(R, design, opts) {
   for (i = 0; i < units.length; i++) {
     var u = units[i];
     if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
+    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length === 2 && candidate(u[1]) && !R.unitDynamic([u[0]])) pieces.push({ leaf: u[1], base: u[0], index: idx + 1 });
     idx += u.length;
   }
@@ -149,7 +218,46 @@ function createGpu(R, design, opts) {
   var next = 0, timer = null, cr = null, getSig = null, lastTick = 0;
 
   /* ---- 1) sursa fiecarei piese + dreptunghiul in care se poate misca (un pas = o piesa) ---- */
+  function prepBar(p) {
+    var e = R.effective({}, p.leaf), g = R.mbar.geom(e), st = R.mbar.style(e);
+    var xs = g.a.concat(g.b).map(function (q) { return q[0]; }), pad = st.ts + 2;
+    var x0 = Math.max(0, Math.floor(Math.min.apply(null, xs) - st.te - 2)), x1 = Math.min(W, Math.ceil(Math.max.apply(null, xs) + st.te + 2));
+    var y0 = Math.max(0, Math.floor(g.top - pad)), y1 = Math.min(design._stripTop != null ? design._stripTop : H, Math.ceil(g.bot + pad + 8));
+    if (x1 <= x0 || y1 <= y0) { p.dead = true; return; }
+    p.quad = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    p.geom = g; p.mask = null;
+  }
+  /* colturile (de jos in sus) in px ale stratului, completate pana la 6 cu ultimul */
+  function packEdge(pts, q) {
+    var out = [];
+    for (var i = 0; i < 6; i++) { var c = pts[Math.min(i, pts.length - 1)]; out.push(c[0] - q.x, c[1] - q.y); }
+    return [out.slice(0, 4), out.slice(4, 8), out.slice(8, 12)];
+  }
+  function barColors(p, e) {
+    var st = R.mbar.style(e);
+    var k = [e.color, e.color2, e.tipColor].join();
+    if (k === p.colKey) return 0;
+    p.colKey = k;
+    [['u_c1', st.c1], ['u_c2', st.c2], ['u_ct', st.ct]].forEach(function (c) { cr.uniform(p.ref, c[0], [c[1][0] / 255, c[1][1] / 255, c[1][2] / 255]); });
+    return 3;
+  }
+  function sendBar(p, i) {
+    var q = p.quad, g = p.geom, e = R.effective(getSig(), p.leaf), st = R.mbar.style(e);
+    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: BAR_FS });
+    p.ref = ref; p.srcRef = 0; p.maskRef = 0;
+    if (!ref) return false;
+    var a = packEdge(g.a, q), b = packEdge(g.b, q);
+    ['01', '23', '45'].forEach(function (n, k) { cr.uniform(ref, 'u_a' + n, a[k]); cr.uniform(ref, 'u_b' + n, b[k]); });
+    cr.uniform(ref, 'u_size', [q.w, q.h]);
+    cr.uniform(ref, 'u_mark', [st.ts, st.te]);
+    cr.uniform(ref, 'u_ext', [g.top - q.y, g.bot - q.y]);
+    p.colKey = null; barColors(p, e);
+    p.info = p.name + ' ' + q.w + 'x' + q.h + ' bara(fara imagini)';
+    return true;
+  }
+
   function prepPiece(p) {
+    if (p.bar) return prepBar(p);
     var n = p.leaf, im = R.decodePNG(n.src);
     if (!im || !im._ob || im._ob.empty) { p.dead = true; return; }
     var w = n.width || 100, h = n.height || 100, sx = w / im.w, sy = h / im.h, ob = im._ob;
@@ -248,7 +356,7 @@ function createGpu(R, design, opts) {
   G.onStatic = function (unit, sig) {
     var leaf = unit[0], li = leaves.indexOf(leaf), t = Date.now();
     pieces.forEach(function (p) {
-      if (p.dead || !p.quad) return;
+      if (p.dead || !p.quad || p.bar) return;
       if (p.base === leaf) { p.baseA = alphaOf(leaf, p.quad, sig) || Buffer.alloc(p.quad.w * p.quad.h); return; }
       if (li <= p.index) return;                              // sub piesa -> nu o acopera
       var a = alphaOf(leaf, p.quad, sig); if (!a) return;
@@ -294,7 +402,7 @@ function createGpu(R, design, opts) {
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
       // o piesa scoasa din stratul de baza TREBUIE sa apara pe GPU; altfel renuntam cu totul
-      if (p.dead || !p.quad || !buildMask(p)) return G.fail('nu pot pregati piesa "' + p.name + '"');
+      if (p.dead || !p.quad || (!p.bar && !buildMask(p))) return G.fail('nu pot pregati piesa "' + p.name + '"');
     }
     G.prepMs += Date.now() - t;
     send();
@@ -306,6 +414,12 @@ function createGpu(R, design, opts) {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
+      p.cur = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
+      if (p.bar) {
+        if (!sendBar(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
+        log('gpu strat ' + p.ref + ': ' + p.info);
+        continue;
+      }
       var src = shrink(p.src, p.base ? L.soft : L.ac);
       var times = p.base ? L.clip : L.occ;
       var mask = (p.mask && times >= 0) ? shrink(p.mask, times) : null;
@@ -351,16 +465,23 @@ function createGpu(R, design, opts) {
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         var e = R.effective(sig, p.leaf);
-        var ang = e._rot || 0, op = e.visible === false ? 0 : e._op;
+        var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
            sa nu mearga in trepte (tau mic) si nici sa ramana in urma (tau mare) */
         if (p.tgt !== ang) { if (p.tgtAt) p.int = p.int * 0.7 + Math.min(300, now - p.tgtAt) * 0.3; p.tgt = ang; p.tgtAt = now; }
         var k = 1 - Math.exp(-dt / Math.max(TAU_MS, Math.min(TAU_MAX, p.int * 0.55)));
         p.cur = (p.cur == null || Math.abs(ang - p.cur) < 0.05) ? ang : p.cur + (ang - p.cur) * k;
         if (p.sentAng == null || Math.abs(p.cur - p.sentAng) >= SEND_DEG || (p.cur === ang && p.sentAng !== ang)) {
-          cr.uniform(p.ref, 'u_ang', [Math.round((p.cur * Math.PI / 180 + p.off) * 100000) / 100000]); p.sentAng = p.cur; G.sent++;
+          if (p.bar) cr.uniform(p.ref, 'u_tip', [Math.round(p.cur * 10) / 10]);
+          else cr.uniform(p.ref, 'u_ang', [Math.round((p.cur * Math.PI / 180 + p.off) * 100000) / 100000]);
+          p.sentAng = p.cur; G.sent++;
         }
-        if (p.sentOp == null || Math.abs(op - p.sentOp) >= 0.01) { cr.uniform(p.ref, 'u_op', [op]); p.sentOp = op; G.sent++; }
+        if (p.bar) G.sent += barColors(p, e);
+        if (p.sentOp == null || Math.abs(op - p.sentOp) >= 0.01) {
+          if (p.bar) { var bs = R.mbar.style(e); cr.uniform(p.ref, 'u_fill', [bs.ab, bs.at, bs.glow, op]); }
+          else cr.uniform(p.ref, 'u_op', [op]);
+          p.sentOp = op; G.sent++;
+        }
       }
     } catch (e2) { G.fail('tick: ' + (e2 && e2.message || e2)); }
   }
@@ -390,4 +511,4 @@ function createGpu(R, design, opts) {
   return G;
 }
 
-module.exports = { create: createGpu, FS: FS, candidate: candidate };
+module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, candidate: candidate, barCandidate: barCandidate };

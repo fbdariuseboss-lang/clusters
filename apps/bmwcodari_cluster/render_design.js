@@ -260,6 +260,75 @@ module.exports = function (CanvasMod) {
   /* ---- helper rotatie in jurul lui (cx,cy) ---- */
   function rot(px,py,deg){ var a=deg*Math.PI/180, s=Math.sin(a), c=Math.cos(a); return [px*c-py*s, px*s+py*c]; }
 
+  /* ---- BARA M (tip 'mbar'): banda in forma de "<" care se umple de jos in sus dupa un semnal.
+     a / b = cele doua margini (colturi normalizate in cutia stratului), scale = [[valoare, yNormalizat]].
+     Aceeasi formula e in shaderul din gpu_layers.js - se modifica impreuna. ---- */
+  function mbarGeom(e){
+    var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale, x0=e._cx-w/2, y0=e._cy-h/2;
+    function edge(pts){ return (pts&&pts.length?pts:[[0,1],[0,0]]).map(function(p){ return [x0+p[0]*w, y0+p[1]*h]; }).sort(function(p,q){ return q[1]-p[1]; }); }
+    var a=edge(e.a), b=edge(e.b);
+    return { a:a, b:b, x0:x0, y0:y0, w:w, h:h, bot:Math.max(a[0][1],b[0][1]), top:Math.min(a[a.length-1][1],b[b.length-1][1]) };
+  }
+  function edgeX(p,y){
+    if(y>=p[0][1]) return p[0][0];
+    for(var i=0;i<p.length-1;i++){ var q=p[i], r=p[i+1]; if(y>=r[1] && q[1]>r[1]) return q[0]+(r[0]-q[0])*(q[1]-y)/(q[1]-r[1]); }
+    return p[p.length-1][0];
+  }
+  /* y (px pe panou) al varfului pentru valoarea curenta: interpolare intre reperele scalei */
+  function mbarTip(sig,e,g){
+    g=g||mbarGeom(e);
+    var sc=(e.scale&&e.scale.length>1?e.scale:[[0,1],[100,0]]).slice().sort(function(p,q){ return p[0]-q[0]; });
+    var v=signalBase(sig,e.signal||'viteza'), i=0, ny;
+    if(v<=sc[0][0]) ny=sc[0][1];
+    else if(v>=sc[sc.length-1][0]) ny=sc[sc.length-1][1];
+    else { while(v>sc[i+1][0]) i++; ny=sc[i][1]+(sc[i+1][1]-sc[i][1])*(v-sc[i][0])/((sc[i+1][0]-sc[i][0])||1); }
+    return g.y0+ny*g.h;
+  }
+  /* limitele pe x ale benzii intre doua inaltimi (pt. dreptunghiuri murdare stranse) */
+  function mbarSpan(g,ya,yb){
+    var lo=1e9, hi=-1e9;
+    [g.a,g.b].forEach(function(p){
+      var xs=[edgeX(p,ya), edgeX(p,yb)];
+      p.forEach(function(q){ if(q[1]>ya && q[1]<yb) xs.push(q[0]); });
+      xs.forEach(function(x){ if(x<lo)lo=x; if(x>hi)hi=x; });
+    });
+    return [lo,hi];
+  }
+  function mbarStyle(e){
+    function n(v,d){ return num(v,d); }
+    return { c1:rgba(e.color||'#1e6bff'), c2:rgba(e.color2||e.color||'#59c8ff'), ct:rgba(e.tipColor||'#ffffff'),
+      ab:clamp01(n(e.fillBottom,0.6)), at:clamp01(n(e.fillTop,0.95)), glow:Math.max(0,n(e.glow,40)),
+      ts:Math.max(0,n(e.tipSize,6)), te:Math.max(0,n(e.tipExt,0)) };
+  }
+  function drawMbar(cv,sig,e,op){
+    var g=mbarGeom(e), st=mbarStyle(e), tip=Math.round(mbarTip(sig,e,g));   // px intreg = exact cheia din leafKey
+    var d=cv.d, W=cv.w, cx0=cv._cx0||0, cy0=cv._cy0||0, cx1=(cv._cx1==null?cv.w:cv._cx1), cy1=(cv._cy1==null?cv.h:cv._cy1);
+    var span=(g.bot-g.top)||1, c1=st.c1, c2=st.c2, ct=st.ct;
+    function put(x,y,r,gg,b,a){ var i=(y*W+x)*4, ia=1-a;
+      d[i]=(r*a+d[i]*ia)|0; d[i+1]=(gg*a+d[i+1]*ia)|0; d[i+2]=(b*a+d[i+2]*ia)|0; var na=a*255+d[i+3]*ia; d[i+3]=na>255?255:na; }
+    var half=st.ts/2;
+    var py0=Math.max(cy0, Math.floor(Math.min(tip-half, Math.max(g.top,tip))-1)), py1=Math.min(cy1, Math.ceil(Math.max(g.bot, tip+half)+1));
+    for(var py=py0;py<py1;py++){
+      var yc=py+0.5;
+      var vc=clamp01(Math.min(yc+0.5,g.bot)-Math.max(yc-0.5,tip,g.top));
+      var lc=st.ts>0 ? clamp01(Math.min(yc+0.5,tip+half)-Math.max(yc-0.5,tip-half)) : 0;
+      if(vc<=0 && lc<=0) continue;
+      var xa=edgeX(g.a,yc), xb=edgeX(g.b,yc), lo=Math.min(xa,xb), hi=Math.max(xa,xb);
+      var ty=clamp01((g.bot-yc)/span), fa=op*(st.ab+(st.at-st.ab)*ty);
+      var gl=st.glow>0 ? clamp01(1-(yc-tip)/st.glow)*0.6 : 0;
+      var x0=Math.max(cx0, Math.floor(lo-st.te)), x1=Math.min(cx1, Math.ceil(hi+st.te));
+      for(var px=x0;px<x1;px++){
+        if(vc>0){
+          var hc=clamp01(Math.min(px+1,hi)-Math.max(px,lo));
+          if(hc>0){ var u=(xb!==xa)?clamp01((px+0.5-xa)/(xb-xa)):0;
+            var r=c1[0]+(c2[0]-c1[0])*u, gg=c1[1]+(c2[1]-c1[1])*u, b=c1[2]+(c2[2]-c1[2])*u;
+            put(px,py, r+(ct[0]-r)*gl, gg+(ct[1]-gg)*gl, b+(ct[2]-b)*gl, fa*hc*vc); }
+        }
+        if(lc>0){ var hl=clamp01(Math.min(px+1,hi+st.te)-Math.max(px,lo-st.te)); if(hl>0) put(px,py,ct[0],ct[1],ct[2],op*hl*lc); }
+      }
+    }
+  }
+
   /* ---- desenul unui layer ---- */
   function drawLayer(cv,sig,layer){
     var e=effective(sig,layer); if(e.visible===false) return;
@@ -299,6 +368,7 @@ module.exports = function (CanvasMod) {
       return;
     }
     if(t==='map'){ drawMap(cv,cx-w/2,cy-h/2,w,h,e,sig); return; }
+    if(t==='mbar'){ drawMbar(cv,sig,e,op); return; }
 
     /* ---- forme ---- */
     var sh=e.shape;
@@ -402,7 +472,7 @@ module.exports = function (CanvasMod) {
     if(n.bindings && n.bindings.length) return true;
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
-    if(n.type==='map') return true;
+    if(n.type==='map' || n.type==='mbar') return true;
     if(n.type==='text' && /%[^%]+%/.test(n.text||'')) return true;
     return false;
   }
@@ -524,6 +594,8 @@ module.exports = function (CanvasMod) {
            e.startAngle||'', e.sweep||'', e.ticks||'', e.dir||''];
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
     else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'');
+    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, JSON.stringify([e.a,e.b]),
+      'T'+Math.round(mbarTip(sig,e)));       // varful TREBUIE sa ramana ultimul (vezi mbarStrip)
     return p.join('~');
   }
   function leafBBox(cv, sig, layer){
@@ -531,6 +603,10 @@ module.exports = function (CanvasMod) {
     if(e.visible===false || e._op<=0) return null;
     var w=Math.abs((e.width||100)*e._scale), h=Math.abs((e.height||100)*e._scale);
     var cx=e._cx, cy=e._cy, hx, hy;
+    if(layer.type==='mbar'){
+      var g=mbarGeom(e), st=mbarStyle(e), sp=mbarSpan(g,g.top,g.bot), m=st.ts/2+2;
+      return { x0:sp[0]-st.te-2, y0:g.top-m, x1:sp[1]+st.te+2, y1:g.bot+m+st.ts };
+    }
     if(layer.type==='image'){
       var im=decodePNG(e.src);
       if(im && im._ob && !im._ob.empty){
@@ -650,6 +726,16 @@ module.exports = function (CanvasMod) {
       rects.splice(bj,1); }
     return rects;
   }
+  /* bara M la care s-a miscat DOAR varful -> recompunem numai fasia dintre pozitia veche si cea noua */
+  function mbarStrip(sig, unit, oldKey, newKey){
+    if(unit.length!==1 || unit[0].type!=='mbar') return null;
+    var i=oldKey.lastIndexOf('~T'), j=newKey.lastIndexOf('~T');
+    if(i<0 || j<0 || oldKey.slice(0,i)!==newKey.slice(0,j)) return null;
+    var t0=+oldKey.slice(i+2), t1=+newKey.slice(j+2);
+    var e=effective(sig,unit[0]), g=mbarGeom(e), s=mbarStyle(e), m=s.ts/2+2;
+    var y0=Math.min(t0,t1)-m, y1=Math.max(t0,t1)+m+s.glow, sp=mbarSpan(g,y0,y1);
+    return { x0:sp[0]-s.te-2, y0:y0, x1:sp[1]+s.te+2, y1:y1 };
+  }
   function renderIncremental(cv, design, sig, st){
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
@@ -680,7 +766,9 @@ module.exports = function (CanvasMod) {
         var dx0=1e9,dy0=1e9,dx1=-1e9,dy1=-1e9;
         if(ob){ dx0=Math.min(dx0,ob.x0); dy0=Math.min(dy0,ob.y0); dx1=Math.max(dx1,ob.x1); dy1=Math.max(dy1,ob.y1); }
         if(nb){ dx0=Math.min(dx0,nb.x0); dy0=Math.min(dy0,nb.y0); dx1=Math.max(dx1,nb.x1); dy1=Math.max(dy1,nb.y1); }
-        if(dx1>dx0 && dy1>dy0) dirties.push({ x0:dx0, y0:dy0, x1:dx1, y1:dy1 });
+        var strip=mbarStrip(sig, units[j], st.keys[j], k);
+        if(strip) dirties.push(strip);
+        else if(dx1>dx0 && dy1>dy0) dirties.push({ x0:dx0, y0:dy0, x1:dx1, y1:dy1 });
         st.keys[j]=k; st.bbox[j]=nb;
       }
     }
@@ -816,5 +904,5 @@ module.exports = function (CanvasMod) {
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+    drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
