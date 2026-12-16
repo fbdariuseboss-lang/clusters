@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.38)');
+DBG('main.js incarcat (v0.4.39)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -95,6 +95,16 @@ var THUMB_SIG = { viteza:120, turatie:3500, temp_apa:92, temp_ext:14, combustibi
    ============================================================================ */
 function startEngine(ctx){
   var log = ctx.log || { info:function(){}, warn:function(){}, error:function(){} };
+  // capteaza valoarea BRUTA a selectorului de treapta (statusGearSelectionDrive) din car.js, ca sa
+  // vedem in raport exact ce trimite masina in Drive (pt. %gear_number%). Si ducem info-urile in DIAG.
+  var lastGearSel = '-';
+  (function(){ var oi = (log.info || function(){}).bind(log);
+    log.info = function(m){ var s=String(m);
+      if(s.indexOf('gear selection')>=0){ lastGearSel = s.replace(/^.*gear selection:\s*/,''); }
+      try { if(s.indexOf('signal ')!==0) diagAdd(s); } catch(e){}
+      try { oi(m); } catch(e){}
+    };
+  })();
   DBG('startEngine()');
   var R = makeRenderer(CanvasMod);
   var cv = new CanvasMod.Canvas(W, H);
@@ -238,7 +248,7 @@ function startEngine(ctx){
   var curQuant = quantOn() ? QUANT_FLUID : null;
   // "fluid" = cuantizare + fundal static cache (castig mare pe borduri cu imagini, ~0.2% diferenta pe varful acului);
   // "exact" = nimic din astea -> identic la pixel cu randarea completa, dar mai lent.
-  function newIncr(){ var s={}; if(curQuant){ s.quant=curQuant; s.staticCache=true; } return s; }
+  function newIncr(){ var s={}; if(curQuant){ s.quant=curQuant; s.staticCache=true; s.freeStatic=true; } return s; }   // freeStatic: elibereaza fundalurile mari din memorie dupa ce sunt coapte (anti-OOM)
   var incrState=newIncr(), lastKey='', fullIn=0;
   // telemetrie lag: separa timpul de RANDARE (CPU) de cel de TRIMITERE (socket spre cluster) ca sa
   // stim daca lag-ul e din desen sau din retea. bytes = cati octeti am impins (banda).
@@ -448,7 +458,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.38');
+    L.push('bmwcodari loguri '+code+'  v0.4.39');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -463,7 +473,7 @@ function startEngine(ctx){
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
-      if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
+      if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
       L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }
     // MEMORIE: daca RSS creste mereu -> scurgere/OOM = cauza crash-urilor

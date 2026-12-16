@@ -620,6 +620,19 @@ module.exports = function (CanvasMod) {
       for(var sb=0;sb<n;sb++){ if(!st.dyn[sb]) drawUnit(st._bgbuf, sig, units[sb]); }
       maskRegion(st._bgbuf, design, 0, 0, cv.w, cv.h);
       st.bg=st._bgbuf;
+      /* MEMORIE (MGU slab, OOM): imaginile folosite DOAR de straturi STATICE sunt deja "coapte" in
+         st.bg -> nu le mai desenam niciodata separat (regiunile se refac din st.bg). Le scoatem din
+         cache -> eliberam fundalurile mari 1920x720 (zeci de MB). Daca vreun cadru 90% cere re-desen
+         complet, decodePNG le reincarca singur din design (rar). */
+      if(st.freeStatic){
+        var dynSrc=Object.create(null);
+        for(var du=0;du<n;du++){ if(st.dyn[du]){ var ud=units[du]; for(var dl=0;dl<ud.length;dl++){ if(ud[dl].src)dynSrc[ud[dl].src]=1; if(ud[dl].fillSrc)dynSrc[ud[dl].fillSrc]=1; } } }
+        for(var su=0;su<n;su++){ if(!st.dyn[su]){ var us=units[su]; for(var sl=0;sl<us.length;sl++){
+          var s1=us[sl].src, s2=us[sl].fillSrc;
+          if(s1 && !dynSrc[s1] && imgCache[s1]!==undefined) delete imgCache[s1];
+          if(s2 && !dynSrc[s2] && imgCache[s2]!==undefined) delete imgCache[s2];
+        } } }
+      }
     }
     var useBg = st.staticCache && st.bg;
     var rects=[];
