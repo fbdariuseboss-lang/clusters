@@ -143,6 +143,22 @@ module.exports = function (CanvasMod) {
     var x0=Math.max(cv._cx0||0,Math.round(x)), y0=Math.max(cv._cy0||0,Math.round(y));
     var x1=Math.min(cv._cx1==null?dw:cv._cx1,Math.round(x+w)), y1=Math.min(cv._cy1==null?dh:cv._cy1,Math.round(y+h));
     if(x1<=x0||y1<=y0||w<=0||h<=0) return;
+    /* CALE RAPIDA: imagine 1:1 (fara scalare) la pozitie intreaga -> blend direct pe randuri,
+       fara calcul de coordonata sursa per pixel. Identic la pixel (sursa = pixelii imaginii). */
+    if(sw===w && sh===h && x===(x|0) && y===(y|0)){
+      for(var py=y0;py<y1;py++){
+        var srow=((py-y)*sw + (x0-x))*4, di=(py*dw+x0)*4;
+        for(var px=x0;px<x1;px++,di+=4,srow+=4){
+          var sa2=src[srow+3]*op; if(sa2<=0) continue;
+          var a2=sa2/255, ia2=1-a2;
+          d[di]  =(src[srow]  *a2 + d[di]  *ia2)|0;
+          d[di+1]=(src[srow+1]*a2 + d[di+1]*ia2)|0;
+          d[di+2]=(src[srow+2]*a2 + d[di+2]*ia2)|0;
+          var nb=sa2>d[di+3]?sa2:d[di+3]; d[di+3]=nb|0;
+        }
+      }
+      return;
+    }
     var fx=sw/w, fy=sh/h;
     for(var py=y0;py<y1;py++){
       var syv=Math.min(sh-1, ((py-y+0.5)*fy)|0)*sw, di=(py*dw+x0)*4;
@@ -220,8 +236,22 @@ module.exports = function (CanvasMod) {
         prev=line;
       }
       out={w:w,h:h,data:rgbaOut};
+      computeOpaque(out);   // cutia opaca + raza max (pt. bbox strans la imagini mari/ace)
     }catch(e){ out=null; }
     imgCache[dataUrl]=out; return out;
+  }
+  /* o DATA pe imagine: cutia care contine pixelii ne-transparenti + raza max fata de centru.
+     Asa stratul-imagine are un bbox STRANS (un ac 474x474 e de fapt o dunga subtire) -> regiuni
+     murdare mult mai mici la randarea incrementala. */
+  function computeOpaque(im){
+    var w=im.w, h=im.h, d=im.data, x0=w, y0=h, x1=-1, y1=-1;
+    for(var y=0;y<h;y++){ var bi=(y*w)*4+3; for(var x=0;x<w;x++,bi+=4){ if(d[bi]!==0){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } } }
+    if(x1<0){ im._ob={x0:0,y0:0,x1:0,y1:0,empty:true,rmax:0}; return; }
+    var ccx=w/2, ccy=h/2, rr=0;
+    // raza max = coltul cel mai departat al cutiei opace fata de centrul imaginii
+    var cxs=[x0-ccx, x1+1-ccx], cys=[y0-ccy, y1+1-ccy];
+    for(var a=0;a<2;a++) for(var b=0;b<2;b++){ var r=Math.sqrt(cxs[a]*cxs[a]+cys[b]*cys[b]); if(r>rr)rr=r; }
+    im._ob={x0:x0, y0:y0, x1:x1+1, y1:y1+1, empty:false, rmax:rr};
   }
 
   /* ---- helper rotatie in jurul lui (cx,cy) ---- */
@@ -437,7 +467,7 @@ module.exports = function (CanvasMod) {
   }
   function drawUnit(cv, sig, unit){ if(unit.length===1) drawLayer(cv, sig, unit[0]); else drawClipRun(cv, sig, unit); }
   function hasClip(root){ var f=false; walk(root||[], function(n){ if(n && n.clip===true) f=true; }); return f; }
-  function unitKey(sig, unit){ var s=leafKey(sig, unit[0]); for(var i=1;i<unit.length;i++) s+='#'+leafKey(sig, unit[i]); return s; }
+  function unitKey(sig, unit, q){ var s=leafKey(sig, unit[0], q); for(var i=1;i<unit.length;i++) s+='#'+leafKey(sig, unit[i], q); return s; }
   function unitBBox(cv, sig, unit){ var o=null;
     for(var i=0;i<unit.length;i++){ var b=leafBBox(cv, sig, unit[i]); if(!b) continue;
       if(!o) o={x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1}; else { if(b.x0<o.x0)o.x0=b.x0; if(b.y0<o.y0)o.y0=b.y0; if(b.x1>o.x1)o.x1=b.x1; if(b.y1>o.y1)o.y1=b.y1; } }
@@ -453,10 +483,18 @@ module.exports = function (CanvasMod) {
      ordine. Rezultatul in regiune e IDENTIC la pixel cu render() complet (acelasi drawLayer).
      Intoarce { full, rects } ca main.js sa trimita doar regiunile schimbate.
      ============================================================================ */
-  function leafKey(sig, layer){
+  function qz(v, step){ return step ? Math.round(v/step) : v; }
+  /* q = cuantizare temporala (optional). O schimbare mai mica decat un pas (ex. acul se
+     roteste < 0.6°) da ACEEASI cheie -> stratul NU se redeseneaza -> cadrul se poate sari.
+     Pasii sunt sub pragul perceptiei, dar taie enorm din redesenarile inutile (ex. jitter rpm
+     la ralanti). Cand stratul chiar se redeseneaza, o face la valoarea EXACTA (drawUnit nu
+     cuantizeaza), deci nu pierdem precizie vizuala, doar sarim cadrele imperceptibile. */
+  function leafKey(sig, layer, q){
     var e=effective(sig, layer);
     if(e.visible===false || e._op<=0) return 'H';
-    var p=[layer.type||'', layer.shape||'', e._op, e._rot, e._scale, e._cx, e._cy, e._fill,
+    var rot=e._rot, fill=e._fill, cx=e._cx, cy=e._cy, op=e._op, sc=e._scale;
+    if(q){ rot=qz(rot,q.rot); fill=qz(fill,q.fill); cx=qz(cx,q.pos); cy=qz(cy,q.pos); op=qz(op,q.op); sc=qz(sc,q.scale); }
+    var p=[layer.type||'', layer.shape||'', op, rot, sc, cx, cy, fill,
            e.color||'', e.width||'', e.height||'', e.radius||'', e.thickness||'',
            e.startAngle||'', e.sweep||'', e.ticks||'', e.dir||''];
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
@@ -468,6 +506,16 @@ module.exports = function (CanvasMod) {
     if(e.visible===false || e._op<=0) return null;
     var w=Math.abs((e.width||100)*e._scale), h=Math.abs((e.height||100)*e._scale);
     var cx=e._cx, cy=e._cy, hx, hy;
+    if(layer.type==='image'){
+      var im=decodePNG(e.src);
+      if(im && im._ob && !im._ob.empty){
+        var ob=im._ob, sx=w/im.w, sy=h/im.h;
+        if(e._rot){ var Rr=ob.rmax*Math.max(sx,sy)+2; return { x0:cx-Rr, y0:cy-Rr, x1:cx+Rr, y1:cy+Rr }; }
+        var ccx=im.w/2, ccy=im.h/2;
+        return { x0:cx+(ob.x0-ccx)*sx-1, y0:cy+(ob.y0-ccy)*sy-1, x1:cx+(ob.x1-ccx)*sx+1, y1:cy+(ob.y1-ccy)*sy+1 };
+      }
+      return { x0:cx-w/2-1, y0:cy-h/2-1, x1:cx+w/2+1, y1:cy+h/2+1 };
+    }
     if(layer.type==='text'){
       var size=Math.abs((e.fontSize||40)*e._scale)||1;
       var lines=String(applyTokens(sig, e.text||'')).split('\n'), tw=0;
@@ -509,13 +557,14 @@ module.exports = function (CanvasMod) {
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
+    var q=st.quant||null;
     if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
       st.design=design; st.w=cv.w; st.h=cv.h;
       st.units=buildUnits(flattenLeaves(root, []));   // grupeaza clip-urile cu baza lor
       st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length);
       cv.unclip(); cv.clear(bg);
       for(var i=0;i<st.units.length;i++){
-        st.keys[i]=unitKey(sig, st.units[i]); st.bbox[i]=unitBBox(cv, sig, st.units[i]);
+        st.keys[i]=unitKey(sig, st.units[i], q); st.bbox[i]=unitBBox(cv, sig, st.units[i]);
         drawUnit(cv, sig, st.units[i]);
       }
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
@@ -524,7 +573,7 @@ module.exports = function (CanvasMod) {
     }
     var units=st.units, n=units.length, dirties=[];
     for(var j=0;j<n;j++){
-      var k=unitKey(sig, units[j]);
+      var k=unitKey(sig, units[j], q);
       if(k!==st.keys[j]){
         var ob=st.bbox[j], nb=unitBBox(cv, sig, units[j]);
         var dx0=1e9,dy0=1e9,dx1=-1e9,dy1=-1e9;

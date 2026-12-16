@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.32)');
+DBG('main.js incarcat (v0.4.33)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -193,8 +193,17 @@ function startEngine(ctx){
           NU trimitem nimic (masina parcata nu mai e inundata cu 15 cadre/s inutile);
        2) cand chiar se schimba ceva, trimitem DOAR dreptunghiul care s-a schimbat
           (cr.pixels suporta rects), nu tot ecranul -> de cateva ori mai putini bytes. */
-  var incrState={}, lastKey='', fullIn=0;
-  var ST={ frames:0, skips:0, sumMs:0, maxMs:0, fulls:0, parts:0, dirtySum:0, since:Date.now() };  // telemetrie lag
+  /* CUANTIZARE TEMPORALA: o schimbare sub prag (acul se roteste < ~0.6°) NU redeseneaza stratul
+     -> la ralanti/croaziera (rpm aproape fix) se sar 60-70% din cadre, imperceptibil. Cand acul
+     chiar se misca, se redeseneaza la valoarea exacta. Setarea 'netezire'=exact dezactiveaza. */
+  var QUANT_FLUID={ rot:0.6, fill:0.004, pos:1, op:0.02, scale:0.004 };
+  function quantOn(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('netezire'))!=='exact'; } catch(e){ return true; } }
+  var curQuant = quantOn() ? QUANT_FLUID : null;
+  function newIncr(){ var s={}; if(curQuant) s.quant=curQuant; return s; }
+  var incrState=newIncr(), lastKey='', fullIn=0;
+  // telemetrie lag: separa timpul de RANDARE (CPU) de cel de TRIMITERE (socket spre cluster) ca sa
+  // stim daca lag-ul e din desen sau din retea. bytes = cati octeti am impins (banda).
+  var ST={ frames:0, skips:0, sumMs:0, maxMs:0, pushMs:0, pushMax:0, fulls:0, parts:0, dirtySum:0, bytes:0, rectSum:0, since:Date.now() };
   engine.stats=ST;
   function sigKey(s){
     return engine.curDesign.id+'|'+[
@@ -232,7 +241,7 @@ function startEngine(ctx){
       for(var y=0;y<r.h;y++){ var s=((r.y+y)*W + r.x)*4; srcBuf.copy(out, o, s, s+rowBytes); o+=rowBytes; } }
     return out;
   }
-  engine.resetFrame = function(){ incrState={}; lastKey=''; fullIn=0; };  // forteaza cadru complet urmator
+  engine.resetFrame = function(){ incrState=newIncr(); lastKey=''; fullIn=0; };  // forteaza cadru complet urmator
 
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
@@ -255,18 +264,23 @@ function startEngine(ctx){
       // Cutia neagra: motorul lasa banda de jos a BMW libera (design._stripTop) -> fara patrat pe M/G22.
       var res;
       try { res = R.renderIncremental(cv, engine.curDesign, sig, incrState); }
-      catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; incrState={}; }
+      catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; incrState=newIncr(); }
+      var tRender=Date.now()-t0;                     // timp RANDARE (CPU)
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
+      var tp=Date.now(), nbytes=0;
       if(res.full){                                 // primul cadru / bord nou -> trimite tot
-        cr.pixels(layer, null, src); fullIn=90; ST.fulls++;
+        cr.pixels(layer, null, src); fullIn=90; ST.fulls++; nbytes=src.length;
       } else if(--fullIn<=0){                        // resync periodic anti-drift (cv.d e deja corect)
-        cr.pixels(layer, null, src); fullIn=90; ST.fulls++;
+        cr.pixels(layer, null, src); fullIn=90; ST.fulls++; nbytes=src.length;
       } else if(res.rects && res.rects.length){     // doar regiunile schimbate
-        cr.pixels(layer, res.rects, packRects(src, res.rects)); ST.parts++;
+        var pk=packRects(src, res.rects); cr.pixels(layer, res.rects, pk); ST.parts++;
+        nbytes=pk.length; ST.rectSum+=res.rects.length;
         for(var ri=0; ri<res.rects.length; ri++) ST.dirtySum += res.rects[ri].w*res.rects[ri].h;
       } else { ST.skips++; }                         // schimbare de sig dar niciun strat vizibil afectat
+      var tPush=Date.now()-tp;
       lastKey=key;
-      var dt=Date.now()-t0; ST.frames++; ST.sumMs+=dt; if(dt>ST.maxMs) ST.maxMs=dt;
+      ST.frames++; ST.sumMs+=tRender; if(tRender>ST.maxMs) ST.maxMs=tRender;
+      ST.pushMs+=tPush; if(tPush>ST.pushMax) ST.pushMax=tPush; ST.bytes+=nbytes;
     } catch(e){ log.warn('render: '+(e&&e.message||e)); engine.resetFrame(); }
   }
   /* FPS din setari (5/10/15/20/25). Masina PARCATA nu trimite sample-uri noi, deci
@@ -288,6 +302,7 @@ function startEngine(ctx){
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
     if(k==='fps') applyFps();
     if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
+    if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
   }); } catch(e){}
   engine.renderNow = renderNow;   // pentru teste/diagnostic
 
@@ -371,18 +386,33 @@ function startEngine(ctx){
     var d=engine.curDesign, D='?';
     try { if(incrState && incrState.units){ D=incrState.units.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
+    var tot=S.frames+S.skips;                              // toate tic-urile timerului
+    var pushed=S.fulls+S.parts;                            // cadre chiar trimise la cluster
+    var fpsReal=pushed/el;                                 // cate cadre/s ajung pe cluster
+    var fpsTick=tot/el;                                    // cate tic-uri de timer/s (~setarea FPS)
+    var skipPct=tot?Math.round(100*S.skips/tot):0;
+    var dAvg=S.parts?Math.round(S.dirtySum/S.parts):0;
+    var dPct=Math.round(100*dAvg/(W*H));
+    var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.32');
-    L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
-    L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
-    L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
-    L.push('cadre: desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts+' dreptunghi_med='+(S.parts?Math.round(S.dirtySum/S.parts):0)+'px');
-    L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' frunze='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
+    L.push('bmwcodari loguri '+code+'  v0.4.33');
+    L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
+    L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
+    L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
+    L.push('>>> RANDARE(CPU) med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
+    L.push('>>> TRIMITERE(socket) med='+fmt(pushed?S.pushMs/pushed:0,1)+'ms max='+fmt(S.pushMax)+'ms  banda='+fmt(kbps,0)+' KB/s');
+    L.push('cadre: tic='+tot+' desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts);
+    L.push('regiuni: dreptunghi_med='+dAvg+'px ('+dPct+'% din ecran)  rects/cadru='+fmt(S.parts?S.rectSum/S.parts:0,1)+'  cuantizare='+(curQuant?'FLUID':'exact'));
+    L.push(d?('bord="'+(d.name||d.id)+'" straturi='+((d.root||[]).length)+' unitati='+D+' map='+(mapHosted?'live':'placeholder/none')):'bord=OFF');
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }
+    L.push('(masoara de la ultimul raport; apasa iar dupa un drum pt. fereastra noua)');
     L.push('--- ultimele linii ---');
-    return L.concat(DIAG_LINES.slice(-40)).join('\n');
+    var out=L.concat(DIAG_LINES.slice(-32)).join('\n');
+    // reset fereastra: urmatorul raport masoara DOAR ce s-a intamplat intre timp (ex. un drum scurt)
+    ST.frames=0; ST.skips=0; ST.sumMs=0; ST.maxMs=0; ST.pushMs=0; ST.pushMax=0; ST.fulls=0; ST.parts=0; ST.dirtySum=0; ST.bytes=0; ST.rectSum=0; ST.since=Date.now();
+    return out;
   }
   /* Arata raportul PE ECRAN (fara retea) ca userul sa-l fotografieze. Merge mereu,
      chiar daca reteaua masinii nu rezolva ntfy.sh (whitelist DNS). */
