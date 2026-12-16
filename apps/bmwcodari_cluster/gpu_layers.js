@@ -16,7 +16,14 @@
    ============================================================================ */
 
 var MAX_PIECES = 6;                       // 8 straturi pe conexiune: 1 baza + max 6 piese
-var MAX_ASSET_BYTES = 4.6 * 1024 * 1024;  // memorie de pixeli (serviciul numara de 2x) peste baza de ~11MB din 16MB
+/* Memoria de pixeli e mica: 16MB pentru TOATE aplicatiile, numarata de 2x, iar stratul de baza ia ~11MB. Pe
+   masina (X4 M) asset-urile de 4.4MB au fost refuzate. Trepte de micsorare: daca renderer-ul zice "memory is
+   full" trecem la treapta urmatoare. clip/occ/soft/ac = de cate ori injumatatim (occ<0 = fara masca). */
+var LEVELS = [
+  { clip: 1, occ: 2, soft: 1, ac: 0 },    // ~2.0MB (pe masina au incaput cel putin 3MB)
+  { clip: 1, occ: 2, soft: 2, ac: 1 },    // ~0.8MB
+  { clip: 2, occ: 3, soft: 2, ac: 1 }     // ~0.5MB
+];
 var TICK_MS = 16, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
@@ -77,6 +84,42 @@ function half(img) {
   return { w: w, h: h, ch: c, data: out };
 }
 
+/* unghiul axei lungi a pixelilor vizibili (momente de ordin 2) */
+function mainAxis(im) {
+  var w = im.w, h = im.h, d = im.data, x, y, a, n = 0, mx = 0, my = 0;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { a = d[(y * w + x) * 4 + 3]; if (a) { n += a; mx += a * x; my += a * y; } }
+  if (!n) return 0;
+  mx /= n; my /= n;
+  var xx = 0, yy = 0, xy = 0;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) { a = d[(y * w + x) * 4 + 3]; if (a) { xx += a * (x - mx) * (x - mx); yy += a * (y - my) * (y - my); xy += a * (x - mx) * (y - my); } }
+  return 0.5 * Math.atan2(2 * xy, xx - yy);
+}
+/* textura = imaginea rotita cu -th in jurul centrului, decupata la pixelii vizibili (+1px gol) */
+function straighten(im, th) {
+  var w = im.w, h = im.h, d = im.data, co = Math.cos(th), si = Math.sin(th), x, y, k;
+  var u0 = 1e9, v0 = 1e9, u1 = -1e9, v1 = -1e9;
+  for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+    if (!d[(y * w + x) * 4 + 3]) continue;
+    var px = x + 0.5 - w / 2, py = y + 0.5 - h / 2, u = px * co + py * si, v = -px * si + py * co;
+    if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+  }
+  u0 = Math.floor(u0 - 2); v0 = Math.floor(v0 - 2);
+  var cw = Math.ceil(u1 + 2) - u0, ch = Math.ceil(v1 + 2) - v0, out = Buffer.alloc(cw * ch * 4);
+  for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) {
+    var tu = u0 + x + 0.5, tv = v0 + y + 0.5;
+    var sx = tu * co - tv * si + w / 2 - 0.5, sy = tu * si + tv * co + h / 2 - 0.5;
+    var ix = Math.floor(sx), iy = Math.floor(sy), fx = sx - ix, fy = sy - iy, A = 0, c0 = 0, c1 = 0, c2 = 0;
+    for (k = 0; k < 4; k++) {
+      var qx = ix + (k & 1), qy = iy + (k >> 1); if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
+      var o = (qy * w + qx) * 4, wg = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy) * d[o + 3];
+      A += wg; c0 += d[o] * wg; c1 += d[o + 1] * wg; c2 += d[o + 2] * wg;
+    }
+    var t = (y * cw + x) * 4;
+    if (A > 0) { out[t] = Math.round(c0 / A); out[t + 1] = Math.round(c1 / A); out[t + 2] = Math.round(c2 / A); out[t + 3] = Math.min(255, Math.round(A)); }
+  }
+  return { u0: u0, v0: v0, tex: { w: cw, h: ch, ch: 4, data: out } };
+}
+
 function createGpu(R, design, opts) {
   opts = opts || {};
   var log = opts.log || function () {};
@@ -101,7 +144,7 @@ function createGpu(R, design, opts) {
 
   var G = {
     pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
-    live: false, failed: null, sent: 0, blocked: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
+    live: false, failed: null, sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
   var next = 0, timer = null, cr = null, getSig = null, lastTick = 0;
 
@@ -122,6 +165,14 @@ function createGpu(R, design, opts) {
     }
     p.src = { w: cw, h: ch, ch: 4, data: data };
     p.rect = [(x0 - im.w / 2) * sx, (y0 - im.h / 2) * sy, cw * sx, ch * sy];     // px de panou fata de centru
+    p.off = 0;
+    if (!p.base && Math.abs(sx - sy) < 0.01) {
+      var th = mainAxis(im), st = straighten(im, th);
+      if (st.tex.w * st.tex.h < cw * ch * 0.75) {
+        p.off = th; p.src = st.tex;
+        p.rect = [st.u0 * sx, st.v0 * sy, st.tex.w * sx, st.tex.h * sy];
+      }
+    }
     if (uses[n.src] === 1) R.dropImage(n.src);
     // nu urcam mai multi pixeli decat se vad
     while (p.src.w > p.rect[2] * 1.6 || p.src.w > 2048 || p.src.h > 2048) p.src = half(p.src);
@@ -135,7 +186,8 @@ function createGpu(R, design, opts) {
     });
     if (full || hi - lo >= 360) { lo = 0; hi = 360; }
     var rx = p.rect[0], ry = p.rect[1], rw = p.rect[2], rh = p.rect[3];
-    var corners = [[rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh]];
+    var co0 = Math.cos(p.off), si0 = Math.sin(p.off);
+    var corners = [[rx, ry], [rx + rw, ry], [rx, ry + rh], [rx + rw, ry + rh]].map(function (c) { return [c[0] * co0 - c[1] * si0, c[0] * si0 + c[1] * co0]; });
     var inside = rx <= 0 && ry <= 0 && rx + rw >= 0 && ry + rh >= 0;
     var bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
     var rmax = 0; corners.forEach(function (c) { rmax = Math.max(rmax, Math.sqrt(c[0] * c[0] + c[1] * c[1])); });
@@ -209,7 +261,8 @@ function createGpu(R, design, opts) {
   function buildMask(p) {
     var q = p.quad, n = q.w * q.h, m = Buffer.alloc(n, 255), x, y, k, used = false;
     if (p.base) { if (!p.baseA) return false; p.baseA.copy(m); used = true; }
-    if (p.occ) { for (k = 0; k < n; k++) if (p.occ[k]) { m[k] = Math.round(m[k] * (255 - p.occ[k]) / 255); used = true; } }
+    var omax = 0; if (p.occ) for (k = 0; k < n; k++) if (p.occ[k] > omax) omax = p.occ[k];
+    if (p.occ && (p.base || omax >= 40)) { for (k = 0; k < n; k++) if (p.occ[k]) { m[k] = Math.round(m[k] * (255 - p.occ[k]) / 255); used = true; } }
     var holes = (design.cutouts || []).slice();
     if (design._stripTop != null) holes.push({ x: 0, y: design._stripTop, w: W, h: H - design._stripTop });
     holes.forEach(function (r) {
@@ -237,48 +290,57 @@ function createGpu(R, design, opts) {
   /* ---- 3) masti + urcare pe renderer ---- */
   G.upload = function (client, sigFn) {
     cr = client; getSig = sigFn;
-    var t = Date.now(), list = [];
+    var t = Date.now();
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
       // o piesa scoasa din stratul de baza TREBUIE sa apara pe GPU; altfel renuntam cu totul
       if (p.dead || !p.quad || !buildMask(p)) return G.fail('nu pot pregati piesa "' + p.name + '"');
-      list.push(p);
     }
-    // incape in memoria de pixeli? micsoram intai cele mai mari (mastile si imaginile moi suporta bine)
-    var guard = 0;
-    while (totalBytes(list) > MAX_ASSET_BYTES && guard++ < 24) {
-      var big = null, what = null;
-      list.forEach(function (p) {
-        ['src', 'mask'].forEach(function (k) { if (p[k] && p[k].w > 64 && (!big || p[k].data.length > big[what].data.length)) { big = p; what = k; } });
-      });
-      if (!big) break;
-      big[what] = half(big[what]);
-    }
-    G.assetBytes = totalBytes(list);
-    for (i = 0; i < list.length; i++) {
-      p = list[i];
-      var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: p.src.w, h: p.src.h, sampling: 'bilinear' });
-      var maskRef = p.mask ? cr.asset({ target: 'panel', format: 'r8', w: p.mask.w, h: p.mask.h, sampling: 'bilinear' }) : 0;
+    G.prepMs += Date.now() - t;
+    send();
+  };
+
+  function shrink(img, times) { for (var i = 0; i < times && img.w > 16 && img.h > 4; i++) img = half(img); return img; }
+
+  function send() {
+    var t = Date.now(), L = LEVELS[G.level], bytes = 0;
+    for (var i = 0; i < pieces.length; i++) {
+      var p = pieces[i];
+      var src = shrink(p.src, p.base ? L.soft : L.ac);
+      var times = p.base ? L.clip : L.occ;
+      var mask = (p.mask && times >= 0) ? shrink(p.mask, times) : null;
+      var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: src.w, h: src.h, sampling: 'bilinear' });
+      var maskRef = mask ? cr.asset({ target: 'panel', format: 'r8', w: mask.w, h: mask.h, sampling: 'bilinear' }) : 0;
       var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: p.quad.x, y: p.quad.y, w: p.quad.w, h: p.quad.h, fs: FS });
       p.srcRef = srcRef; p.maskRef = maskRef; p.ref = ref;
-      if (!srcRef || !ref || (p.mask && !maskRef)) return G.fail('creare refuzata local pentru "' + p.name + '"');
-      cr.pixels(srcRef, null, p.src.data);
+      if (!srcRef || !ref || (mask && !maskRef)) return G.fail('creare refuzata local pentru "' + p.name + '"');
+      cr.pixels(srcRef, null, src.data);
       cr.bind(ref, 'u_src', srcRef);
-      if (maskRef) { cr.pixels(maskRef, null, p.mask.data); cr.bind(ref, 'u_mask', maskRef); }
+      if (maskRef) { cr.pixels(maskRef, null, mask.data); cr.bind(ref, 'u_mask', maskRef); }
       else cr.bind(ref, 'u_mask', srcRef);
       cr.uniform(ref, 'u_useMask', [maskRef ? 1 : 0]);
       cr.uniform(ref, 'u_size', [p.quad.w, p.quad.h]);
       cr.uniform(ref, 'u_pivot', p.pivot);
       cr.uniform(ref, 'u_rect', p.rect);
-      p.info = p.name + ' ' + p.quad.w + 'x' + p.quad.h + ' src=' + p.src.w + 'x' + p.src.h + (p.mask ? ' masca=' + p.mask.w + 'x' + p.mask.h : '');
+      bytes += (src.data.length + (mask ? mask.data.length : 0)) * 2;
+      p.info = p.name + ' ' + p.quad.w + 'x' + p.quad.h + ' src=' + src.w + 'x' + src.h + (mask ? ' masca=' + mask.w + 'x' + mask.h : '');
       log('gpu strat ' + ref + ': ' + p.info);
-      p.src = null; p.mask = null;      // clientul le tine pentru reconectare
       p.cur = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
     }
+    G.assetBytes = bytes; G.states = {};
     G.live = true; G.uploadedAt = Date.now(); G.prepMs += Date.now() - t;
-    log('gpu LIVE: ' + list.length + ' piese, asseturi ' + (G.assetBytes / 1048576).toFixed(1) + 'MB, pregatire ' + G.prepMs + 'ms');
+    log('gpu LIVE treapta ' + G.level + ': ' + pieces.length + ' piese, asseturi ' + (bytes / 1048576).toFixed(2) + 'MB, pregatire ' + G.prepMs + 'ms');
     tick();
-    timer = setInterval(tick, TICK_MS);
+    if (!timer) timer = setInterval(tick, TICK_MS);
+  }
+
+  /* renderer-ul a refuzat ceva de-al nostru: daca e memoria, incercam mai mic; altfel renuntam */
+  G.refused = function (ref, reason) {
+    if (G.failed || !G.owns(ref)) return;
+    if (/memory/i.test(String(reason)) && G.level < LEVELS.length - 1) {
+      log('gpu: memorie plina la treapta ' + G.level + ' -> incerc mai mic');
+      dropRefs(); G.level++; send();
+    } else G.fail('ref ' + ref + ': ' + reason);
   };
 
   function tick() {
@@ -296,7 +358,7 @@ function createGpu(R, design, opts) {
         var k = 1 - Math.exp(-dt / Math.max(TAU_MS, Math.min(TAU_MAX, p.int * 0.55)));
         p.cur = (p.cur == null || Math.abs(ang - p.cur) < 0.05) ? ang : p.cur + (ang - p.cur) * k;
         if (p.sentAng == null || Math.abs(p.cur - p.sentAng) >= SEND_DEG || (p.cur === ang && p.sentAng !== ang)) {
-          cr.uniform(p.ref, 'u_ang', [Math.round(p.cur * Math.PI / 180 * 100000) / 100000]); p.sentAng = p.cur; G.sent++;
+          cr.uniform(p.ref, 'u_ang', [Math.round((p.cur * Math.PI / 180 + p.off) * 100000) / 100000]); p.sentAng = p.cur; G.sent++;
         }
         if (p.sentOp == null || Math.abs(op - p.sentOp) >= 0.01) { cr.uniform(p.ref, 'u_op', [op]); p.sentOp = op; G.sent++; }
       }
@@ -313,15 +375,17 @@ function createGpu(R, design, opts) {
   };
   G.shownCount = function () { return pieces.filter(function (p) { return /^shown/.test(G.states[p.ref] || ''); }).length; };
 
-  G.drop = function () {
-    if (timer) { clearInterval(timer); timer = null; }
-    G.live = false;
-    if (!cr) return;
+  function dropRefs() {
     pieces.forEach(function (p) { try { if (p.ref) cr.drop(p.ref); } catch (e) {} });
     pieces.forEach(function (p) {
       try { if (p.srcRef) cr.drop(p.srcRef); if (p.maskRef) cr.drop(p.maskRef); } catch (e) {}
       p.ref = p.srcRef = p.maskRef = 0;
     });
+  }
+  G.drop = function () {
+    if (timer) { clearInterval(timer); timer = null; }
+    G.live = false;
+    if (cr) dropRefs();
   };
   return G;
 }
