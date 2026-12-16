@@ -3,7 +3,7 @@
   "schema": 2,
   "version": "0.2.0",
   "active": null,
-  "generated": "2026-12-16T10:22:49.308Z",
+  "generated": "2026-12-16T11:53:08.184Z",
   "panel": {
     "w": 1920,
     "h": 720
@@ -236,8 +236,8 @@
               "height": 664,
               "rotation": 0,
               "opacity": 1,
-              "overlayColor": "",
-              "overlayAlpha": 0,
+              "overlayColor": "#13afe7",
+              "overlayAlpha": 0.4,
               "clip": false,
               "bindings": [],
               "conditions": [],
@@ -309,7 +309,7 @@
           "name": "BOTTOM",
           "visible": true,
           "opacity": 1,
-          "collapsed": false,
+          "collapsed": true,
           "children": [
             {
               "id": "3moqnx3",
