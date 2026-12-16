@@ -578,16 +578,7 @@ module.exports = function (CanvasMod) {
         drawUnit(cv, sig, st.units[i]);
       }
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
-      /* FUNDAL STATIC (optimizarea mare pe borduri cu imagini): compunem O DATA toate straturile
-         STATICE (fara bindings/conditii/text-token) intr-un buffer. Apoi fiecare regiune murdara
-         se reface prin COPIEREA fundalului (memcpy) + redesenarea DOAR a acelor/numerelor dinamice
-         -> nu mai redesenam fundalurile 1920x720 + inelele la fiecare cadru. */
-      if(st.staticCache){
-        if(!st.bg || st.bg.w!==cv.w || st.bg.h!==cv.h) st.bg=new CanvasMod.Canvas(cv.w, cv.h);
-        st.bg.unclip(); st.bg.clear(bg);
-        for(var s=0;s<st.units.length;s++){ if(!st.dyn[s]) drawUnit(st.bg, sig, st.units[s]); }
-        maskRegion(st.bg, design, 0, 0, cv.w, cv.h);
-      }
+      st.bg=null;   // fundalul static se compune LENES (la primul cadru partial), ca sa nu ingreunam incarcarea bordului
       st.ready=true;
       return { full:true, rects:null };
     }
@@ -621,6 +612,14 @@ module.exports = function (CanvasMod) {
       for(var f=0;f<n;f++) drawUnit(cv, sig, units[f]);
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return { full:true, rects:null };
+    }
+    // compune fundalul static LENES, o singura data (straturile statice nu depind de semnal)
+    if(st.staticCache && !st.bg){
+      if(!st._bgbuf || st._bgbuf.w!==cv.w || st._bgbuf.h!==cv.h) st._bgbuf=new CanvasMod.Canvas(cv.w, cv.h);
+      st._bgbuf.unclip(); st._bgbuf.clear(bg);
+      for(var sb=0;sb<n;sb++){ if(!st.dyn[sb]) drawUnit(st._bgbuf, sig, units[sb]); }
+      maskRegion(st._bgbuf, design, 0, 0, cv.w, cv.h);
+      st.bg=st._bgbuf;
     }
     var useBg = st.staticCache && st.bg;
     var rects=[];
