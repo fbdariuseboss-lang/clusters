@@ -3,7 +3,7 @@
   "schema": 2,
   "version": "0.2.0",
   "active": null,
-  "generated": "2026-12-16T11:53:08.184Z",
+  "generated": "2026-12-16T11:57:52.936Z",
   "panel": {
     "w": 1920,
     "h": 720
@@ -30,7 +30,7 @@
   "designs": [
     {
       "id": "cibfpaf",
-      "name": "M 2017 - 2019",
+      "name": "M 2017 - 2019 (v2)",
       "engine": "petrol",
       "public": true,
       "background": "#000000",
@@ -41,7 +41,20 @@
         "dist": "km"
       },
       "fonts": [],
-      "cutouts": [],
+      "cutouts": [
+        {
+          "x": 756,
+          "y": 619,
+          "w": 412,
+          "h": 149
+        },
+        {
+          "x": 1353,
+          "y": 659,
+          "w": 129,
+          "h": 55
+        }
+      ],
       "root": [
         {
           "id": "svqimne",
@@ -309,7 +322,7 @@
           "name": "BOTTOM",
           "visible": true,
           "opacity": 1,
-          "collapsed": true,
+          "collapsed": false,
           "children": [
             {
               "id": "3moqnx3",
@@ -360,7 +373,7 @@
               "type": "text",
               "name": "CEAS copie",
               "visible": true,
-              "cx": 1342,
+              "cx": 1310,
               "cy": 704,
               "width": 180,
               "height": 45,
@@ -405,7 +418,7 @@
           "name": "UPPER",
           "visible": true,
           "opacity": 1,
-          "collapsed": true,
+          "collapsed": false,
           "children": [
             {
               "id": "hnxfude",
