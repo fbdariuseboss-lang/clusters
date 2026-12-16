@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.39)');
+DBG('main.js incarcat (v0.4.40)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -305,8 +305,17 @@ function startEngine(ctx){
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       var sig=buildSig(car ? car.data() : { demo:false });
+      // PREGATIRE PE BUCATI (anti-crash watchdog): compunerea completa a bordului (~2s) ar bloca bucla.
+      // O facem in pasi de ~90ms; pana e gata nu trimitem nimic (bucla respira -> watchdog multumit).
+      if(incrState.staticCache && !incrState.ready){
+        var pdone=false;
+        try { pdone = R.prepareIncremental(cv, engine.curDesign, sig, incrState, 90); }
+        catch(e){ DBG('prep: '+(e&&e.message||e)); incrState=newIncr(); incrState.staticCache=false; incrState._firstPush=false; }
+        if(!pdone){ ST.skips++; return; }   // inca se pregateste
+        // gata: cadrul initial e in cv, cade mai jos in renderIncremental (_firstPush) si se trimite
+      }
       var key=sigKey(sig);
-      if(key===lastKey && incrState.ready){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
+      if(key===lastKey && incrState.ready && !incrState._firstPush){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
       var t0=Date.now();
       // RANDARE INCREMENTALA: recompune DOAR regiunile straturilor schimbate. Pe borduri cu
       // imagini statice mari (fundaluri 1930x724) castigul e urias: nu le mai redesenam integral
@@ -458,7 +467,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.39');
+    L.push('bmwcodari loguri '+code+'  v0.4.40');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');

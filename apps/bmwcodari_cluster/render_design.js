@@ -544,6 +544,57 @@ module.exports = function (CanvasMod) {
     for(var y=y0;y<y1;y++){ var o=(y*W+x0)*4; dd.set(sd.subarray(o, o+rb), o); }
   }
   function unitDynamic(unit){ for(var i=0;i<unit.length;i++) if(nodeDynamic(unit[i])) return true; return false; }
+  // elibereaza din cache imaginile folosite DOAR de straturi statice (sunt deja "coapte" in st.bg)
+  function freeStaticImages(units, dyn, n){
+    var dynSrc=Object.create(null);
+    for(var du=0;du<n;du++){ if(dyn[du]){ var ud=units[du]; for(var dl=0;dl<ud.length;dl++){ if(ud[dl].src)dynSrc[ud[dl].src]=1; if(ud[dl].fillSrc)dynSrc[ud[dl].fillSrc]=1; } } }
+    for(var su=0;su<n;su++){ if(!dyn[su]){ var us=units[su]; for(var sl=0;sl<us.length;sl++){
+      var s1=us[sl].src, s2=us[sl].fillSrc;
+      if(s1 && !dynSrc[s1] && imgCache[s1]!==undefined) delete imgCache[s1];
+      if(s2 && !dynSrc[s2] && imgCache[s2]!==undefined) delete imgCache[s2];
+    } } }
+  }
+  /* PREGATIRE INCREMENTALA pe BUCATI (anti-blocaj watchdog pe MGU slab).
+     Compunerea completa a unui bord cu imagini mari dureaza ~2s intr-un singur apel -> blocheaza
+     bucla de evenimente -> watchdog-ul HMI omoara aplicatia (crash la 2-3s). Aceasta functie face
+     aceeasi treaba in PASI de `budgetMs` ms: construieste unitatile, apoi fundalul static, apoi
+     primul cadru. Se apeleaza repetat pana returneaza true; intre apeluri bucla respira.
+     Dupa ce e gata, renderIncremental merge normal (ieftin). Folosita doar cand st.staticCache. */
+  function prepareIncremental(cv, design, sig, st, budgetMs){
+    var bg=(design&&design.background)||'#000000';
+    if(!design._annot){ annotate(design); design._annot=true; }
+    var root=design.root||[];
+    var q=st.quant||null; budgetMs=budgetMs||120;
+    if(!st._prep || st._prepDesign!==design || st.w!==cv.w || st.h!==cv.h){
+      st._prepDesign=design; st.design=design; st.w=cv.w; st.h=cv.h;
+      st.units=buildUnits(flattenLeaves(root, []));
+      st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length); st.dyn=new Array(st.units.length);
+      st._pi=0; st._phase='scan'; st._prep=true; st.ready=false; st.bg=null;
+    }
+    var t=Date.now(), n=st.units.length;
+    if(st._phase==='scan'){   // chei + bbox + clasificare statica/dinamica
+      while(st._pi<n && (Date.now()-t)<budgetMs){ var i=st._pi; st.keys[i]=unitKey(sig,st.units[i],q); st.bbox[i]=unitBBox(cv,sig,st.units[i]); st.dyn[i]=unitDynamic(st.units[i]); st._pi++; }
+      if(st._pi<n) return false;
+      st._pi=0; st._phase='bg';
+      if(!st._bgbuf||st._bgbuf.w!==cv.w||st._bgbuf.h!==cv.h) st._bgbuf=new CanvasMod.Canvas(cv.w,cv.h);
+      st._bgbuf.unclip(); st._bgbuf.clear(bg);
+    }
+    if(st._phase==='bg'){     // coace fundalul static pe bucati
+      while(st._pi<n && (Date.now()-t)<budgetMs){ if(!st.dyn[st._pi]) drawUnit(st._bgbuf,sig,st.units[st._pi]); st._pi++; }
+      if(st._pi<n) return false;
+      maskRegion(st._bgbuf,design,0,0,cv.w,cv.h); st.bg=st._bgbuf;
+      if(st.freeStatic) freeStaticImages(st.units, st.dyn, n);   // elibereaza fundalurile mari (anti-OOM)
+      st._phase='compose';
+    }
+    if(st._phase==='compose'){  // primul cadru = fundal + ace (ieftin, intr-un pas)
+      cv.unclip(); cv.d.set(st.bg.d);
+      for(var c=0;c<n;c++){ if(st.dyn[c]) drawUnit(cv,sig,st.units[c]); }
+      maskRegion(cv,design,0,0,cv.w,cv.h);
+      st._phase='done'; st.ready=true; st._prep=false; st._firstPush=true;
+      return true;
+    }
+    return false;
+  }
   /* imbina dreptunghiurile care se suprapun / sunt aproape (gap), apoi, daca sunt prea multe,
      imbina perechile cu aria combinata minima pana raman maxN. Asa doua zone departate
      (ex. ceasul stang si cel drept) raman SEPARATE -> nu recompunem fundalul dintre ele. */
@@ -567,6 +618,8 @@ module.exports = function (CanvasMod) {
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
     var q=st.quant||null;
+    // pregatit pe bucati de prepareIncremental -> cadrul initial e deja compus in cv, trimite-l intreg
+    if(st._firstPush){ st._firstPush=false; return { full:true, rects:null }; }
     if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
       st.design=design; st.w=cv.w; st.h=cv.h;
       st.units=buildUnits(flattenLeaves(root, []));   // grupeaza clip-urile cu baza lor
@@ -608,8 +661,9 @@ module.exports = function (CanvasMod) {
     // daca schimbarea acopera aproape tot panoul, randarea pe regiuni nu ajuta (si ar adauga overhead):
     // fa un cadru complet curat (identic la pixel) si trimite-l intreg.
     if(area >= 0.90*cv.w*cv.h){
-      cv.unclip(); cv.clear(bg);
-      for(var f=0;f<n;f++) drawUnit(cv, sig, units[f]);
+      cv.unclip();
+      if(st.staticCache && st.bg){ cv.d.set(st.bg.d); for(var fd=0;fd<n;fd++){ if(st.dyn[fd]) drawUnit(cv, sig, units[fd]); } }  // ieftin: fundal + ace (nu reface imaginile statice eliberate)
+      else { cv.clear(bg); for(var f=0;f<n;f++) drawUnit(cv, sig, units[f]); }
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return { full:true, rects:null };
     }
@@ -624,15 +678,7 @@ module.exports = function (CanvasMod) {
          st.bg -> nu le mai desenam niciodata separat (regiunile se refac din st.bg). Le scoatem din
          cache -> eliberam fundalurile mari 1920x720 (zeci de MB). Daca vreun cadru 90% cere re-desen
          complet, decodePNG le reincarca singur din design (rar). */
-      if(st.freeStatic){
-        var dynSrc=Object.create(null);
-        for(var du=0;du<n;du++){ if(st.dyn[du]){ var ud=units[du]; for(var dl=0;dl<ud.length;dl++){ if(ud[dl].src)dynSrc[ud[dl].src]=1; if(ud[dl].fillSrc)dynSrc[ud[dl].fillSrc]=1; } } }
-        for(var su=0;su<n;su++){ if(!st.dyn[su]){ var us=units[su]; for(var sl=0;sl<us.length;sl++){
-          var s1=us[sl].src, s2=us[sl].fillSrc;
-          if(s1 && !dynSrc[s1] && imgCache[s1]!==undefined) delete imgCache[s1];
-          if(s2 && !dynSrc[s2] && imgCache[s2]!==undefined) delete imgCache[s2];
-        } } }
-      }
+      if(st.freeStatic) freeStaticImages(units, st.dyn, n);
     }
     var useBg = st.staticCache && st.bg;
     var rects=[];
@@ -732,5 +778,5 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem };
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem };
 };
