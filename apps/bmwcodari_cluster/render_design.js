@@ -383,6 +383,66 @@ module.exports = function (CanvasMod) {
     });
     return out;
   }
+
+  /* ---- CLIPPING MASK (strat decupat la forma stratului de dedesubt, ca in Photoshop) ----
+     Un strat cu clip=true se afiseaza DOAR unde stratul de sub el (baza) are pixeli. Gruparea:
+     baza porneste o "unitate", straturile clip consecutive de deasupra se adauga la ea. Desenam
+     baza intr-un buffer transparent, apoi fiecare strat clip "source-atop" (doar peste alfa bazei),
+     apoi compunem rezultatul peste panou. Grupurile sunt doar containere (fara transformari), deci
+     ordinea aplatizata e ordinea reala de desen -> gruparea pe lista aplatizata e corecta. */
+  function buildUnits(leaves){
+    var units=[];
+    for(var i=0;i<leaves.length;i++){
+      if(leaves[i].clip===true && units.length) units[units.length-1].push(leaves[i]);
+      else units.push([leaves[i]]);
+    }
+    return units;
+  }
+  var _tmpA=null, _tmpB=null;
+  function ensureTmp(W,H){
+    if(!_tmpA||_tmpA.w!==W||_tmpA.h!==H) _tmpA=new CanvasMod.Canvas(W,H);
+    if(!_tmpB||_tmpB.w!==W||_tmpB.h!==H) _tmpB=new CanvasMod.Canvas(W,H);
+  }
+  /* B peste A doar unde A are deja alfa (Porter-Duff "source-atop"); alfa lui A ramane neschimbata. */
+  function sourceAtop(A, B){
+    for(var i=0;i<A.length;i+=4){
+      var da=A[i+3]; if(da===0) continue;
+      var sa=B[i+3]; if(sa===0) continue;
+      var s=sa/255, is=1-s;
+      A[i]=B[i]*s+A[i]*is; A[i+1]=B[i+1]*s+A[i+1]*is; A[i+2]=B[i+2]*s+A[i+2]*is;
+    }
+  }
+  /* A (buffer transparent) peste panoul cv, src-over, DOAR in regiunea de clip curenta a lui cv. */
+  function blendOverClipped(cv, A){
+    var d=cv.d, W=cv.w, x0=cv._cx0||0, y0=cv._cy0||0, x1=(cv._cx1==null?W:cv._cx1), y1=(cv._cy1==null?cv.h:cv._cy1);
+    for(var y=y0;y<y1;y++){ var bi=(y*W+x0)*4;
+      for(var x=x0;x<x1;x++){ var sa=A[bi+3];
+        if(sa!==0){ var s=sa/255, is=1-s;
+          d[bi]=A[bi]*s+d[bi]*is; d[bi+1]=A[bi+1]*s+d[bi+1]*is; d[bi+2]=A[bi+2]*s+d[bi+2]*is;
+          var na=sa+d[bi+3]*is; d[bi+3]=na>255?255:na;
+        }
+        bi+=4;
+      }
+    }
+  }
+  function drawClipRun(cv, sig, unit){
+    ensureTmp(cv.w, cv.h);
+    _tmpA.d.fill(0);                         // baza pe fundal transparent
+    drawLayer(_tmpA, sig, unit[0]);
+    for(var i=1;i<unit.length;i++){ if(unit[i].visible===false) continue;
+      _tmpB.d.fill(0); drawLayer(_tmpB, sig, unit[i]);
+      sourceAtop(_tmpA.d, _tmpB.d);          // stratul clip, decupat la alfa bazei
+    }
+    blendOverClipped(cv, _tmpA.d);           // rezultatul peste panou (respecta clip-ul regiunii)
+  }
+  function drawUnit(cv, sig, unit){ if(unit.length===1) drawLayer(cv, sig, unit[0]); else drawClipRun(cv, sig, unit); }
+  function hasClip(root){ var f=false; walk(root||[], function(n){ if(n && n.clip===true) f=true; }); return f; }
+  function unitKey(sig, unit){ var s=leafKey(sig, unit[0]); for(var i=1;i<unit.length;i++) s+='#'+leafKey(sig, unit[i]); return s; }
+  function unitBBox(cv, sig, unit){ var o=null;
+    for(var i=0;i<unit.length;i++){ var b=leafBBox(cv, sig, unit[i]); if(!b) continue;
+      if(!o) o={x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1}; else { if(b.x0<o.x0)o.x0=b.x0; if(b.y0<o.y0)o.y0=b.y0; if(b.x1>o.x1)o.x1=b.x1; if(b.y1>o.y1)o.y1=b.y1; } }
+    return o;
+  }
   var _scratch=null;
 
   /* ============================================================================
@@ -451,22 +511,22 @@ module.exports = function (CanvasMod) {
     var root=design.root||[];
     if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
       st.design=design; st.w=cv.w; st.h=cv.h;
-      st.leaves=flattenLeaves(root, []);
-      st.keys=new Array(st.leaves.length); st.bbox=new Array(st.leaves.length);
+      st.units=buildUnits(flattenLeaves(root, []));   // grupeaza clip-urile cu baza lor
+      st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length);
       cv.unclip(); cv.clear(bg);
-      for(var i=0;i<st.leaves.length;i++){
-        st.keys[i]=leafKey(sig, st.leaves[i]); st.bbox[i]=leafBBox(cv, sig, st.leaves[i]);
-        drawLayer(cv, sig, st.leaves[i]);
+      for(var i=0;i<st.units.length;i++){
+        st.keys[i]=unitKey(sig, st.units[i]); st.bbox[i]=unitBBox(cv, sig, st.units[i]);
+        drawUnit(cv, sig, st.units[i]);
       }
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
       st.ready=true;
       return { full:true, rects:null };
     }
-    var leaves=st.leaves, n=leaves.length, dirties=[];
+    var units=st.units, n=units.length, dirties=[];
     for(var j=0;j<n;j++){
-      var k=leafKey(sig, leaves[j]);
+      var k=unitKey(sig, units[j]);
       if(k!==st.keys[j]){
-        var ob=st.bbox[j], nb=leafBBox(cv, sig, leaves[j]);
+        var ob=st.bbox[j], nb=unitBBox(cv, sig, units[j]);
         var dx0=1e9,dy0=1e9,dx1=-1e9,dy1=-1e9;
         if(ob){ dx0=Math.min(dx0,ob.x0); dy0=Math.min(dy0,ob.y0); dx1=Math.max(dx1,ob.x1); dy1=Math.max(dy1,ob.y1); }
         if(nb){ dx0=Math.min(dx0,nb.x0); dy0=Math.min(dy0,nb.y0); dx1=Math.max(dx1,nb.x1); dy1=Math.max(dy1,nb.y1); }
@@ -489,7 +549,7 @@ module.exports = function (CanvasMod) {
     // fa un cadru complet curat (identic la pixel) si trimite-l intreg.
     if(area >= 0.90*cv.w*cv.h){
       cv.unclip(); cv.clear(bg);
-      for(var f=0;f<n;f++) drawLayer(cv, sig, leaves[f]);
+      for(var f=0;f<n;f++) drawUnit(cv, sig, units[f]);
       maskRegion(cv, design, 0, 0, cv.w, cv.h);
       return { full:true, rects:null };
     }
@@ -498,7 +558,7 @@ module.exports = function (CanvasMod) {
       cv.clip(D2.x0, D2.y0, D2.x1, D2.y1);
       clearRegion(cv, D2.x0, D2.y0, D2.x1, D2.y1, bg);
       for(var m=0;m<n;m++){ var bb=st.bbox[m];
-        if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawLayer(cv, sig, leaves[m]); }
+        if(bb && bb.x1>D2.x0 && bb.x0<D2.x1 && bb.y1>D2.y0 && bb.y0<D2.y1) drawUnit(cv, sig, units[m]); }
       maskRegion(cv, design, D2.x0, D2.y0, D2.x1, D2.y1);   // mastile raman transparente si dupa recompunere
       rects.push({ x:D2.x0, y:D2.y0, w:D2.x1-D2.x0, h:D2.y1-D2.y0 });
     }
@@ -517,7 +577,7 @@ module.exports = function (CanvasMod) {
        la primul strat dinamic) intr-un buffer cache, apoi in fiecare cadru doar il copiem si
        desenam peste el straturile dinamice. Identic la pixel cu randarea completa, dar mult
        mai ieftin (fundalul + imaginea mare nu se mai reproceseaza la fiecare cadru). */
-    if(opts && opts.staticCache){
+    if(opts && opts.staticCache && !hasClip(root)){   // clipping mask: nu merge cu split-ul static/dinamic
       var c=design._baseCache;
       if(!c || c.w!==cv.w || c.h!==cv.h){
         var leaves=flattenLeaves(root, []);
@@ -535,7 +595,8 @@ module.exports = function (CanvasMod) {
     }
 
     cv.clear(bg);
-    renderNodes(cv, sig, root);
+    var units=buildUnits(flattenLeaves(root, []));
+    for(var u=0;u<units.length;u++) drawUnit(cv, sig, units[u]);
     maskRegion(cv, design, 0, 0, cv.w, cv.h);
     return cv;
   }

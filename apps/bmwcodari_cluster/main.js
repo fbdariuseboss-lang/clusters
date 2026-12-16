@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.31)');
+DBG('main.js incarcat (v0.4.32)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -369,10 +369,10 @@ function startEngine(ctx){
     var S=ST, el=Math.max(0.001,(Date.now()-S.since)/1000);
     var sig=null; try { sig=buildSig(car?car.data():{demo:false}); } catch(e){}
     var d=engine.curDesign, D='?';
-    try { if(incrState && incrState.leaves){ D=incrState.leaves.length; } } catch(e){}
+    try { if(incrState && incrState.units){ D=incrState.units.length; } } catch(e){}
     var get=function(k){ try { return (ctx.settings&&ctx.settings.get)?ctx.settings.get(k):'?'; } catch(e){ return '?'; } };
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.31');
+    L.push('bmwcodari loguri '+code+'  v0.4.32');
     L.push('timp rulat='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' demo='+get('demo')+' fus_orar='+get('fus_orar'));
     L.push('FPS real='+fmt(S.frames/el,1)+'  randare med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
