@@ -565,6 +565,8 @@ module.exports = function (CanvasMod) {
     var W=dst.w, dd=dst.d, sd=src.d, rb=(x1-x0)*4;
     for(var y=y0;y<y1;y++){ var o=(y*W+x0)*4; dd.set(sd.subarray(o, o+rb), o); }
   }
+  /* straturile din stratul de pixeli: fara cele mutate pe GPU (st.hide, vezi gpu_layers.js) */
+  function baseLeaves(root, st){ var l=flattenLeaves(root, []); return st.hide ? l.filter(function(n){ return st.hide.indexOf(n)<0; }) : l; }
   function unitDynamic(unit){ for(var i=0;i<unit.length;i++) if(nodeDynamic(unit[i])) return true; return false; }
   // elibereaza din cache imaginile folosite DOAR de straturi statice (sunt deja "coapte" in st.bg)
   function freeStaticImages(units, dyn, n){
@@ -589,7 +591,7 @@ module.exports = function (CanvasMod) {
     var q=st.quant||null; budgetMs=budgetMs||120;
     if(!st._prep || st._prepDesign!==design || st.w!==cv.w || st.h!==cv.h){
       st._prepDesign=design; st.design=design; st.w=cv.w; st.h=cv.h;
-      st.units=buildUnits(flattenLeaves(root, []));
+      st.units=buildUnits(baseLeaves(root, st));
       var n0=st.units.length;
       st.keys=new Array(n0); st.bbox=new Array(n0); st.dyn=new Array(n0);
       // clasificare statica/dinamica (IEFTIN, FARA decodare) + sursele folosite de straturi DINAMICE
@@ -608,6 +610,7 @@ module.exports = function (CanvasMod) {
       while(st._pi<n && (Date.now()-t)<budgetMs){ var i=st._pi;
         st.keys[i]=unitKey(sig,st.units[i],q); st.bbox[i]=unitBBox(cv,sig,st.units[i]);
         if(!st.dyn[i]){ drawUnit(st._bgbuf,sig,st.units[i]);
+          if(st.onStatic) st.onStatic(st.units[i], sig);   // piesele GPU isi iau mastile cat imaginea e inca decodata
           if(st.freeStatic){ var us=st.units[i]; for(var sl=0;sl<us.length;sl++){
             var s1=us[sl].src, s2=us[sl].fillSrc;
             if(s1 && !st._dynSrc[s1] && imgCache[s1]!==undefined) delete imgCache[s1];
@@ -656,7 +659,7 @@ module.exports = function (CanvasMod) {
     if(st._firstPush){ st._firstPush=false; return { full:true, rects:null }; }
     if(!st.ready || st.design!==design || st.w!==cv.w || st.h!==cv.h){
       st.design=design; st.w=cv.w; st.h=cv.h;
-      st.units=buildUnits(flattenLeaves(root, []));   // grupeaza clip-urile cu baza lor
+      st.units=buildUnits(baseLeaves(root, st));   // grupeaza clip-urile cu baza lor
       st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length); st.dyn=new Array(st.units.length);
       cv.unclip(); cv.clear(bg);
       for(var i=0;i<st.units.length;i++){
@@ -812,5 +815,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem };
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+    drawLeaf: drawLayer, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
