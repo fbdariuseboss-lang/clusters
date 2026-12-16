@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.36)');
+DBG('main.js incarcat (v0.4.37)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -416,7 +416,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.36');
+    L.push('bmwcodari loguri '+code+'  v0.4.37');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -438,7 +438,7 @@ function startEngine(ctx){
     try { var mu=process.memoryUsage(); L.push('memorie: RSS='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'/'+Math.round(mu.heapTotal/1048576)+'MB ext='+Math.round((mu.external||0)/1048576)+'MB'); } catch(e){}
     L.push('(masoara de la ultimul raport; apasa iar dupa un drum pt. fereastra noua)');
     L.push('--- ultimele linii ---');
-    var out=L.concat(DIAG_LINES.slice(-32)).join('\n');
+    var out=L.concat(DIAG_LINES.slice(-10)).join('\n');
     // reset fereastra: urmatorul raport masoara DOAR ce s-a intamplat intre timp (ex. un drum scurt)
     ST.frames=0; ST.skips=0; ST.sumMs=0; ST.maxMs=0; ST.pushMs=0; ST.pushMax=0; ST.fulls=0; ST.parts=0; ST.dirtySum=0; ST.bytes=0; ST.rectSum=0; ST.since=Date.now();
     return out;
@@ -590,29 +590,31 @@ function drawLogs(c, engine){
   c.text('< Inapoi', 1410, 68, 24, INK, {font:'bold',literal:true});
   c.target(1388,32,172,56, function(){ engine.ui.tab='boards'; }, 'logs:back', 10);
   var st=engine.logState||{}, busy=!!st.sending, bx=40,bw=1520;
-  // buton TRIMITE (retea)
-  var by=150,bh=92;
-  c.roundRect(bx,by,bw,bh,16, busy?PANEL:RED);
-  var lbl=busy?'SE TRIMITE...':'TRIMITE LOGURILE (retea)';
-  c.text(lbl, bx+bw/2 - tw(c,lbl,38)/2, by+bh/2+13, 38, INK, {font:'bold',literal:true});
-  if(!busy) c.target(bx,by,bw,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
-  // buton ARATA PE ECRAN (fara retea -> poza)
-  var b2y=by+bh+14, b2h=74;
-  c.roundRect(bx,b2y,bw,b2h,14, PANEL_ACT); c.strokeRoundRect(bx,b2y,bw,b2h,14,2,RED);
-  var l2='ARATA PE ECRAN (fa poza)';
-  c.text(l2, bx+bw/2 - tw(c,l2,32)/2, b2y+b2h/2+11, 32, INK, {font:'bold',literal:true});
-  c.target(bx,b2y,bw,b2h, function(){ engine.showLogs(); }, 'logs:show', 10);
+  // butoane mai mici -> lasa mai mult loc raportului (butoanele una langa alta)
+  var by=124, bh=64, halfw=(bw-14)/2;
+  c.roundRect(bx,by,halfw,bh,14, busy?PANEL:RED);
+  var lbl=busy?'SE TRIMITE...':'TRIMITE (retea)';
+  c.text(lbl, bx+halfw/2 - tw(c,lbl,28)/2, by+bh/2+10, 28, INK, {font:'bold',literal:true});
+  if(!busy) c.target(bx,by,halfw,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
+  var b2x=bx+halfw+14;
+  c.roundRect(b2x,by,halfw,bh,14, PANEL_ACT); c.strokeRoundRect(b2x,by,halfw,bh,14,2,RED);
+  var l2='ARATA PE ECRAN (poza)';
+  c.text(l2, b2x+halfw/2 - tw(c,l2,26)/2, by+bh/2+9, 26, INK, {font:'bold',literal:true});
+  c.target(b2x,by,halfw,bh, function(){ engine.showLogs(); }, 'logs:show', 10);
   // status
-  var ry=b2y+b2h+32;
+  var ry=by+bh+26;
   if(st.status){ var warn=(String(st.status).indexOf('Eroare')>=0||String(st.status).indexOf('nu ')>=0||String(st.status).indexOf('Fotograf')>=0);
-    c.text(st.status, bx, ry, 22, (warn?[255,170,80,255]:MUT), {font:'label',literal:true}); }
-  else { c.text('Daca reteaua da eroare, apasa "ARATA PE ECRAN" si trimite-mi poza.', bx, ry, 22, MUT, {font:'label',literal:true}); }
-  // raport pe ecran (fotografiabil) - telemetria e in primele linii
+    c.text(st.status, bx, ry, 20, (warn?[255,170,80,255]:MUT), {font:'label',literal:true}); }
+  else { c.text('Daca reteaua da eroare, apasa "ARATA PE ECRAN" si fa poza.', bx, ry, 20, MUT, {font:'label',literal:true}); }
+  // RAPORT pe ecran, pe DOUA COLOANE + font mic, ca sa incapa TOT (telemetrie, gear, memorie)
   var rep=engine.logReport;
-  if(rep){ var lines=String(rep).split('\n'); var yy=ry+28, lh=25, max=Math.floor((708-yy)/lh);
-    var shown=Math.min(lines.length,max);
-    c.fillRect(bx, yy-6, bw, shown*lh+12, [12,12,14,255]); c.strokeRoundRect(bx,yy-6,bw,shown*lh+12,2,1,LINE);
-    for(var i=0;i<shown;i++){ c.text(lines[i], bx+14, yy+i*lh+17, 18, i===0?RED:INK, {font:'label',literal:true}); }
+  if(rep){ var lines=String(rep).split('\n');
+    var yy=ry+22, lh=18, fs=14, colW=bw/2, perCol=Math.max(1,Math.floor((712-yy)/lh));
+    var ncol=lines.length>perCol?2:1, used=Math.min(lines.length, perCol*ncol);
+    var rows=Math.min(perCol, lines.length);
+    c.fillRect(bx, yy-6, bw, rows*lh+12, [12,12,14,255]); c.strokeRoundRect(bx,yy-6,bw,rows*lh+12,2,1,LINE);
+    for(var i=0;i<used;i++){ var col=Math.floor(i/perCol), row=i%perCol;
+      c.text(lines[i], bx+14+col*colW, yy+row*lh+14, fs, (i===0?RED:INK), {font:'label',literal:true}); }
   }
 }
 
