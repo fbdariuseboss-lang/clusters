@@ -717,5 +717,7 @@ module.exports = function (CanvasMod) {
     for(var k in imgCache) delete imgCache[k];
     _tmpA=null; _tmpB=null;
   }
-  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache };
+  // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
+  function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
+  return { render: render, renderIncremental: renderIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem };
 };
