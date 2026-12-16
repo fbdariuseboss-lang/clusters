@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.40)');
+DBG('main.js incarcat (v0.4.41)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -130,36 +130,12 @@ function startEngine(ctx){
     if(engine.selectedId){ var s=byId(engine.selectedId); if(s) return s; }
     return null;   // la instalare NU punem nimic automat (ignoram "active" din designs.json); userul alege din launcher
   }
-  /* PRE-DECODARE ASINCRONA a imaginilor bordului.
-     Pe MGU, decodarea celor ~13 PNG-uri (unele 1920x720) dureaza ~6 secunde si BLOCHEAZA bucla de
-     evenimente. Watchdog-ul HMI crede ca aplicatia a murit si o OMOARA -> "se misca un cadru si da crash",
-     apoi se reporneste si re-decodeaza (bucla de crash-uri). Decodam cate O imagine pe tick, lasand bucla
-     sa respire intre ele; pana se termina, engine.warming=true si renderNow nu face randarea grea. */
+  /* Incarcarea bordului (decodare imagini + coacerea fundalului) se face acum INCREMENTAL in
+     renderNow prin R.prepareIncremental: o unitate pe pas, iar imaginile statice sunt eliberate
+     imediat dupa ce sunt coapte in fundal. Asa NU mai tinem toate imaginile decodate in acelasi
+     timp (varful de ~46MB care ducea la OOM/crash la pornire) si niciun pas nu blocheaza bucla >~0.5s. */
   engine.warming = false;
-  function collectSrcs(design){
-    var out=[], seen=Object.create(null);
-    (function walk(ns){ for(var i=0;i<(ns||[]).length;i++){ var n=ns[i];
-      if(n && n.kind==='group'){ walk(n.children); continue; }
-      if(!n) continue;
-      [n.src, n.fillSrc].forEach(function(s){ if(s && typeof s==='string' && s.indexOf('base64,')>=0 && !seen[s]){ seen[s]=1; out.push(s); } });
-    } })(design && design.root);
-    return out;
-  }
-  function warmDesign(design){
-    if(!design){ engine.warming=false; return; }
-    var srcs=collectSrcs(design);
-    if(!srcs.length){ engine.warming=false; return; }
-    engine.warming=true; var i=0, t0=Date.now();
-    (function step(){
-      if(engine.curDesign!==design){ return; }   // bord schimbat intre timp -> abandoneaza decodarea veche
-      try { R.decodePNG(srcs[i]); } catch(e){}   // o imagine pe tick (maxim ~0.5s), apoi cedam bucla
-      i++;
-      if(i<srcs.length){ setTimeout(step, 1); }
-      else { engine.warming=false; try{ engine.resetFrame(); }catch(e){}; try{ DBG('bord incarcat: '+srcs.length+' imagini in '+(Date.now()-t0)+'ms'); }catch(e){} }
-    })();
-  }
   engine.curDesign = pickDesign();
-  warmDesign(engine.curDesign);
   log.info('bmwcodari: bord ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
 
   var ext = { ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1 };
@@ -325,6 +301,7 @@ function startEngine(ctx){
       try { res = R.renderIncremental(cv, engine.curDesign, sig, incrState); }
       catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; incrState=newIncr(); }
       var tRender=Date.now()-t0;                     // timp RANDARE (CPU)
+      if(tRender>800){ DBG('RANDARE LENTA '+tRender+'ms (full='+(!!res.full)+' bg='+(incrState.bg?'DA':'nu')+')'); }   // ca sa vedem ce cadru blocheaza
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       var tp=Date.now(), nbytes=0;
       if(res.full){                                 // primul cadru / bord nou -> trimite tot
@@ -392,7 +369,6 @@ function startEngine(ctx){
     persistSel();
     engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
     try { R.clearImageCache(); } catch(e){}   // bord schimbat -> elibereaza imaginile bordului vechi
-    warmDesign(engine.curDesign);             // decodeaza noile imagini asincron (fara blocaj/crash)
     engine.resetFrame();   // bord schimbat -> urmatorul cadru trebuie trimis integral
     if(engine.curDesign && car){ try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){} }
     try { rehostMap(); } catch(e){ log.warn('rehost: '+(e&&e.message||e)); }
@@ -415,7 +391,6 @@ function startEngine(ctx){
     if(engine.selectedId && !byId(engine.selectedId)){ engine.selectedId=null; persistSel(); }  // bordul ales a disparut din repo
     engine.curDesign = pickDesign();
     try { R.clearImageCache(); } catch(e){}
-    warmDesign(engine.curDesign);             // decodeaza noile imagini asincron (fara blocaj/crash)
     engine.resetFrame();
     try { rehostMap(); } catch(e){}
     DBG('borduri '+srcLabel+': '+data.designs.length+' (activ: '+(engine.curDesign?engine.curDesign.id:'OFF')+')');
@@ -467,7 +442,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.40');
+    L.push('bmwcodari loguri '+code+'  v0.4.41');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');

@@ -568,22 +568,34 @@ module.exports = function (CanvasMod) {
     if(!st._prep || st._prepDesign!==design || st.w!==cv.w || st.h!==cv.h){
       st._prepDesign=design; st.design=design; st.w=cv.w; st.h=cv.h;
       st.units=buildUnits(flattenLeaves(root, []));
-      st.keys=new Array(st.units.length); st.bbox=new Array(st.units.length); st.dyn=new Array(st.units.length);
-      st._pi=0; st._phase='scan'; st._prep=true; st.ready=false; st.bg=null;
-    }
-    var t=Date.now(), n=st.units.length;
-    if(st._phase==='scan'){   // chei + bbox + clasificare statica/dinamica
-      while(st._pi<n && (Date.now()-t)<budgetMs){ var i=st._pi; st.keys[i]=unitKey(sig,st.units[i],q); st.bbox[i]=unitBBox(cv,sig,st.units[i]); st.dyn[i]=unitDynamic(st.units[i]); st._pi++; }
-      if(st._pi<n) return false;
-      st._pi=0; st._phase='bg';
+      var n0=st.units.length;
+      st.keys=new Array(n0); st.bbox=new Array(n0); st.dyn=new Array(n0);
+      // clasificare statica/dinamica (IEFTIN, FARA decodare) + sursele folosite de straturi DINAMICE
+      st._dynSrc=Object.create(null);
+      for(var c0=0;c0<n0;c0++){ st.dyn[c0]=unitDynamic(st.units[c0]);
+        if(st.dyn[c0]){ var ud=st.units[c0]; for(var dl=0;dl<ud.length;dl++){ if(ud[dl].src)st._dynSrc[ud[dl].src]=1; if(ud[dl].fillSrc)st._dynSrc[ud[dl].fillSrc]=1; } } }
       if(!st._bgbuf||st._bgbuf.w!==cv.w||st._bgbuf.h!==cv.h) st._bgbuf=new CanvasMod.Canvas(cv.w,cv.h);
       st._bgbuf.unclip(); st._bgbuf.clear(bg);
+      st._pi=0; st._phase='build'; st._prep=true; st.ready=false; st.bg=null;
     }
-    if(st._phase==='bg'){     // coace fundalul static pe bucati
-      while(st._pi<n && (Date.now()-t)<budgetMs){ if(!st.dyn[st._pi]) drawUnit(st._bgbuf,sig,st.units[st._pi]); st._pi++; }
+    var t=Date.now(), n=st.units.length;
+    if(st._phase==='build'){
+      /* O unitate pe pas: chei + bbox (decodeaza imaginea O DATA), iar daca e STATICA o coacem in
+         fundal si ii ELIBERAM imediat imaginea. Asa nu tinem niciodata toate imaginile decodate in
+         acelasi timp (varful de memorie care ducea la OOM/crash la pornire). */
+      while(st._pi<n && (Date.now()-t)<budgetMs){ var i=st._pi;
+        st.keys[i]=unitKey(sig,st.units[i],q); st.bbox[i]=unitBBox(cv,sig,st.units[i]);
+        if(!st.dyn[i]){ drawUnit(st._bgbuf,sig,st.units[i]);
+          if(st.freeStatic){ var us=st.units[i]; for(var sl=0;sl<us.length;sl++){
+            var s1=us[sl].src, s2=us[sl].fillSrc;
+            if(s1 && !st._dynSrc[s1] && imgCache[s1]!==undefined) delete imgCache[s1];
+            if(s2 && !st._dynSrc[s2] && imgCache[s2]!==undefined) delete imgCache[s2];
+          } }
+        }
+        st._pi++;
+      }
       if(st._pi<n) return false;
       maskRegion(st._bgbuf,design,0,0,cv.w,cv.h); st.bg=st._bgbuf;
-      if(st.freeStatic) freeStaticImages(st.units, st.dyn, n);   // elibereaza fundalurile mari (anti-OOM)
       st._phase='compose';
     }
     if(st._phase==='compose'){  // primul cadru = fundal + ace (ieftin, intr-un pas)
