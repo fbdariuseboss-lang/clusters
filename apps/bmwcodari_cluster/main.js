@@ -32,7 +32,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.33)');
+DBG('main.js incarcat (v0.4.34)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -177,7 +177,7 @@ function startEngine(ctx){
      treapta / range / temperatura acolo -> cutia nu mai apare. Masca se aplica in motor (render_design:
      design._stripTop). Vechea varianta (fereastra doar peste cutie) NU ajuta pe M/G22 - de aceea revenea. */
   var STRIP_TOP = 660;   // banda de jos a BMW incepe la ~y660 (bimmer-lab: backdrop-ul temei se termina la 660)
-  function keepStripOn(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('banda_jos')) !== 'off'; } catch(e){ return true; } }
+  function keepStripOn(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('banda_jos')) === 'on'; } catch(e){ return false; } }
   var stripTopCur = keepStripOn() ? STRIP_TOP : null;
 
   /* Cand suntem pe OFF ascundem COMPLET layer-ul nostru (nu doar pixeli transparenti), ca
@@ -395,7 +395,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.33');
+    L.push('bmwcodari loguri '+code+'  v0.4.34');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
