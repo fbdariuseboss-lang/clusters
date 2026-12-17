@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.47)');
+DBG('main.js incarcat (v0.4.49)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -285,7 +285,13 @@ function startEngine(ctx){
   }
   /* ---- GPU: acele/highlight-urile rotitoare pe straturi effect (gpu_layers.js). gpu=null cand nu se poate. ---- */
   var gpu=null, gpuTried=false, gpuOff='', gpuWaitShown=0;
-  var REFUSED=[], LAYER_EV=[], baseState='-';
+  var REFUSED=[], LAYER_EV=[], baseState='-', baseShownAt=0;
+  /* REGULATOR DE RITM (general, pentru orice bord): platforma isi coboara singura bugetul de banda cand trimitem
+     prea mult ("buget banda: 2000/5500 KB/s ... slow flush"). Daca il depasim, bucla se blocheaza si apare crash-ul.
+     Dupa fiecare cadru asteptam cat ar dura sa-l trimitem la ~55% din buget si cel putin cat a durat desenul
+     (max ~50% din timp ocupat). Saltul peste randare e sigur: cadrul urmator compara cu ultimul DESENAT. */
+  var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
+  function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; }
   function gpuWanted(){ try { return !!GpuLayers && !!curQuant && !gpuOff && (ctx.settings && ctx.settings.get && ctx.settings.get('gpu'))!=='off'; } catch(e){ return false; } }
   function gpuReset(){ if(gpu){ try { gpu.drop(); } catch(e){} } gpu=null; gpuTried=false; }
   function liveSig(){ return buildSig(car ? car.data() : { demo:false }); }
@@ -317,14 +323,20 @@ function startEngine(ctx){
         }
         if(gpu && !gpu.step()){ ST.skips++; return; }   // sursele pieselor, cate una pe pas
         var pdone=false;
+        var tPrep=Date.now();
         try { pdone = R.prepareIncremental(cv, engine.curDesign, sig, incrState, 90); }
         catch(e){ DBG('prep: '+(e&&e.message||e)); gpuReset(); gpuTried=true; incrState=newIncr(); incrState.staticCache=false; incrState._firstPush=false; }
+        opTime('pregatire', Date.now()-tPrep);
         if(!pdone){ ST.skips++; return; }   // inca se pregateste
         // gata: cadrul initial e in cv, cade mai jos in renderIncremental (_firstPush) si se trimite
       }
       var key=sigKey(sig);
       if(key===lastKey && incrState.ready && !incrState._firstPush){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
       var t0=Date.now();
+      if(!incrState._firstPush){
+        if(cr.blocked){ PACE.blocked++; ST.skips++; return; }                 // socketul e plin -> nu adunam coada
+        if(t0<nextAllowed){ PACE.paced++; ST.skips++; return; }                // inca platim cadrul anterior
+      }
       // RANDARE INCREMENTALA: recompune DOAR regiunile straturilor schimbate. Pe borduri cu
       // imagini statice mari (fundaluri 1930x724) castigul e urias: nu le mai redesenam integral
       // la fiecare cadru, doar in zona acelor/numerelor care se misca. cv.d ramane compozit corect.
@@ -333,6 +345,7 @@ function startEngine(ctx){
       try { res = R.renderIncremental(cv, engine.curDesign, sig, incrState); }
       catch(e){ DBG('incr: '+(e&&e.message||e)); try{ R.render(cv, engine.curDesign, sig); }catch(_){}; res={ full:true, rects:null }; gpuReset(); incrState=newIncr(); }
       var tRender=Date.now()-t0;                     // timp RANDARE (CPU)
+      opTime('randare', tRender);
       if(tRender>800){ DBG('RANDARE LENTA '+tRender+'ms (full='+(!!res.full)+' bg='+(incrState.bg?'DA':'nu')+')'); }   // ca sa vedem ce cadru blocheaza
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       var tp=Date.now(), nbytes=0;
@@ -346,12 +359,18 @@ function startEngine(ctx){
         for(var ri=0; ri<res.rects.length; ri++) ST.dirtySum += res.rects[ri].w*res.rects[ri].h;
       } else { ST.skips++; }                         // schimbare de sig dar niciun strat vizibil afectat
       var tPush=Date.now()-tp;
+      opTime('trimitere', tPush);
       // baza (fara ace) a plecat -> urcam piesele GPU deasupra ei
       if(gpu && !gpu.live && !gpu.failed && res.full){
+        var tUp=Date.now();
         try { gpu.upload(cr, liveSig); }
         catch(e){ if(gpu) gpu.fail('upload: '+(e&&e.message||e)); }   // altfel s-ar reincerca la nesfarsit
+        opTime('urcare_gpu', Date.now()-tUp);
       }
       lastKey=key;
+      var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
+      var wait=Math.max(nbytes/rate, (tRender+tPush));
+      nextAllowed=Date.now()+wait; PACE.waitMs+=wait;
       ST.frames++; ST.sumMs+=tRender; if(tRender>ST.maxMs) ST.maxMs=tRender;
       ST.pushMs+=tPush; if(tPush>ST.pushMax) ST.pushMax=tPush; ST.bytes+=nbytes;
     } catch(e){ log.warn('render: '+(e&&e.message||e)); engine.resetFrame(); }
@@ -388,6 +407,7 @@ function startEngine(ctx){
     if(k==='rezervor'||k==='hp'||k==='nm'){ engine.resetFrame(); }   // max-uri schimbate -> redeseneaza
   }); } catch(e){}
   engine.renderNow = renderNow;   // pentru teste/diagnostic
+  engine.resetPace = function(){ nextAllowed=0; };   // teste: cadru imediat dupa altul
   engine.preparing = function(){ return !!(engine.curDesign && incrState.staticCache && !incrState.ready); };
   engine.gpuState = function(){ return { gpu:gpu, off:gpuOff }; };
 
@@ -398,11 +418,13 @@ function startEngine(ctx){
     var now=Date.now(), l=Math.max(0, now-lagAt-50); lagAt=now;
     LAG.n++; LAG.sum+=l; if(l>LAG.max) LAG.max=l;
     try { var d=car?car.data():null; if(d){ if(d.rpm!==CARRATE.lastRpm){ CARRATE.rpm++; CARRATE.lastRpm=d.rpm; } if(d.speed!==CARRATE.lastSpd){ CARRATE.spd++; CARRATE.lastSpd=d.speed; } } } catch(e){}
-    // renderer-ul a aratat baza dar nu si piesele GPU -> nu lasam bordul fara ace
-    if(gpu && gpu.live && gpu.uploadedAt!==gpuWaitShown && now-gpu.uploadedAt>6000){
-      gpuWaitShown=gpu.uploadedAt;          // o singura verificare per urcare
-      if(/^shown/.test(baseState) && gpu.shownCount()<gpu.pieces.length) gpu.fail('straturi nearatate: '+gpu.shownCount()+'/'+gpu.pieces.length);
+    // baza e vizibila dar piesele GPU nu apar nici dupa 25s -> nu lasam bordul fara ace. Numaram de cand se VEDE baza:
+    // pe masina baza poate sta zeci de secunde in "stalled/waiting", iar piesele urca dupa ea (verificarea de 6s de la
+    // upload oprea GPU-ul pe nedrept si bordul cadea pe calea veche -> 1 fps + crash)
+    if(gpu && gpu.live && baseShownAt && gpu.shownCount()<gpu.pieces.length && now-Math.max(baseShownAt, gpu.uploadedAt)>25000){
+      gpu.fail('straturi nearatate: '+gpu.shownCount()+'/'+gpu.pieces.length+' la 25s dupa baza');
     }
+    if(l>1500) DBG('BLOCAJ bucla '+l+'ms'+(LASTLONG&&now-LASTLONG.at<l+3000?' (ultima operatie lunga: '+LASTLONG.name+' '+LASTLONG.ms+'ms)':' (nicio operatie masurata -> din afara randarii)'));
   }, 50);
   if(lagT.unref) lagT.unref();
 
@@ -513,7 +535,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.47');
+    L.push('bmwcodari loguri '+code+'  v0.4.49');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -525,12 +547,14 @@ function startEngine(ctx){
     else gl+='OPRIT'+(gpuOff?' motiv: '+gpuOff:'')+' setare='+get('gpu');
     L.push('>>> '+gl);
     var rs=Math.max(0.001,(Date.now()-CARRATE.since)/1000);
+    L.push('>>> RITM: buget_platforma='+budgetCap+'KB/s noi_ne_tinem_sub='+fmt(Math.max(500,budgetCap)*0.55,0)+'KB/s pauze='+PACE.paced+' socket_plin='+PACE.blocked+' | op max(ms): '+Object.keys(OPMAX).map(function(k){ return k+'='+Math.round(OPMAX[k]); }).join(' '));
     L.push('>>> blocaj bucla med='+fmt(LAG.n?LAG.sum/LAG.n:0,0)+'ms max='+LAG.max+'ms | date masina/s rpm='+fmt(CARRATE.rpm/rs,1)+' viteza='+fmt(CARRATE.spd/rs,1));
-    L.push('renderer: '+(cr?(cr.backend||'?'):'?')+' baza='+baseState+' ev='+LAYER_EV.slice(-4).join(' '));
+    L.push('renderer: '+(cr?(cr.backend||'?'):'?')+' baza='+baseState+(baseShownAt?'('+Math.round((Date.now()-baseShownAt)/1000)+'s)':'')+' ev='+LAYER_EV.slice(-4).join(' '));
+    if(gpu&&gpu.pieces.length) L.push('piese GPU stari: '+gpu.pieces.map(function(p){ return gpu.states[p.ref]||'?'; }).join(','));
     if(gpu) gpu.pieces.forEach(function(p){ if(p.info) L.push(' - '+p.info+' '+(gpu.states[p.ref]||'?')); });
     if(REFUSED.length) L.push('refuzate: '+REFUSED.join(' | '));
     L.push('reincarcari borduri='+nReload+' socket_plin='+(gpu?gpu.blocked:0));
-    if(gpu){ gpu.sent=0; gpu.blocked=0; } LAG.max=0; LAG.sum=0; LAG.n=0; CARRATE.rpm=0; CARRATE.spd=0; CARRATE.since=Date.now();
+    if(gpu){ gpu.sent=0; gpu.blocked=0; } PACE.paced=0; PACE.blocked=0; PACE.waitMs=0; OPMAX={}; LAG.max=0; LAG.sum=0; LAG.n=0; CARRATE.rpm=0; CARRATE.spd=0; CARRATE.since=Date.now();
     L.push('cadre: tic='+tot+' desenate='+S.frames+' sarite='+S.skips+' complete='+S.fulls+' partiale='+S.parts);
     var nDyn=0,nStat=0; try { if(incrState&&incrState.dyn){ for(var di=0;di<incrState.dyn.length;di++){ if(incrState.dyn[di])nDyn++; else nStat++; } } } catch(e){}
     L.push('regiuni: dreptunghi_med='+dAvg+'px ('+dPct+'% din ecran)  rects/cadru='+fmt(S.parts?S.rectSum/S.parts:0,1));
@@ -603,7 +627,7 @@ function startEngine(ctx){
     cr.on('layer', function(ref, state, reason){
       var s=ref+':'+state+(reason?'('+reason+')':'');
       LAYER_EV.push(s); if(LAYER_EV.length>8) LAYER_EV.shift();
-      if(ref===layer) baseState=state;
+      if(ref===layer){ baseState=state; baseShownAt=(state==='shown')?Date.now():0; }
       if(state!=='shown') DBG('strat '+s);
       if(gpu) gpu.event(ref, state, reason);
     });
@@ -611,7 +635,7 @@ function startEngine(ctx){
       var s=op+' '+ref+': '+reason; REFUSED.push(s); if(REFUSED.length>4) REFUSED.shift(); DBG('REFUZAT '+s);
       if(gpu) gpu.refused(ref, reason);
     });
-    cr.on('budget', function(cap, max, reason){ DBG('buget banda: '+cap+'/'+max+' KB/s '+(reason||'')); });
+    cr.on('budget', function(cap, max, reason){ if(cap>0) budgetCap=cap; DBG('buget banda: '+cap+'/'+max+' KB/s '+(reason||'')); });
     cr.on('disconnected', function(){ DBG('cluster-render deconectat'); });
     cr.on('hosting', function(target, ev){ try { if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); } catch(e){} });
     cr.connect();

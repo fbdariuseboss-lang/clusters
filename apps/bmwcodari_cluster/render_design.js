@@ -598,6 +598,19 @@ module.exports = function (CanvasMod) {
       'T'+Math.round(mbarTip(sig,e)));       // varful TREBUIE sa ramana ultimul (vezi mbarStrip)
     return p.join('~');
   }
+  /* extinderea verticala REALA a glifelor unei familii, masurata o data la marimea 100 si scalata (relativ la baseline) */
+  var _probe=Object.create(null);
+  function textProbe(fam){
+    if(_probe[fam]!==undefined) return _probe[fam];
+    var r=null;
+    try{
+      var P=100, base=220, pc=new Canvas(1300, 340), W2=pc.w, top=1e9, bot=-1e9;
+      pc.text('ÄÅÖÜgjpqy|(){}[]0QWM%°/@$ÁÉ', 6, base, P, [255,255,255,255], {literal:true, font:fam, align:'left'});
+      for(var y=0;y<pc.h;y++){ for(var x=0;x<W2;x++){ if(pc.d[(y*W2+x)*4+3]){ if(y<top)top=y; if(y>bot)bot=y; break; } } }
+      if(bot>=top) r={ top:(top-base)/P, bot:(bot+1-base)/P };
+    }catch(e){ r=null; }
+    _probe[fam]=r; return r;
+  }
   function leafBBox(cv, sig, layer){
     var e=effective(sig, layer);
     if(e.visible===false || e._op<=0) return null;
@@ -620,15 +633,44 @@ module.exports = function (CanvasMod) {
     if(layer.type==='text'){
       var size=Math.abs((e.fontSize||40)*e._scale)||1;
       var lines=String(applyTokens(sig, e.text||'')).split('\n'), tw=0;
+      var pr=textProbe(famOf(e)), isz=Math.round(size);
+      if(pr){   // bbox pe glifele reale: lungimea fiecarei linii + extinderea verticala a familiei (inainte: ~3x mai mare)
+        try {
+          var lh2=(e.fontSize||40)*1.1*e._scale, sy2=-(lines.length-1)*lh2/2, ax2=cx+(e.align==='left'?-w/2:e.align==='right'?w/2:0), al=e.align||'center';
+          var bx0=1e9, by0=1e9, bx1=-1e9, by1=-1e9, mg=isz*0.2+4, vm=isz*0.04+2;
+          for(var li=0; li<lines.length; li++){
+            var lw2=cv.textWidth(lines[li], isz, {font:famOf(e), literal:true});
+            var lx0=al==='center'?ax2-lw2/2:(al==='right'?ax2-lw2:ax2), yb=cy+sy2+li*lh2+isz*0.34;
+            if(lx0-mg<bx0)bx0=lx0-mg; if(lx0+lw2+mg>bx1)bx1=lx0+lw2+mg;
+            if(yb+pr.top*isz-vm<by0)by0=yb+pr.top*isz-vm; if(yb+pr.bot*isz+vm>by1)by1=yb+pr.bot*isz+vm;
+          }
+          return { x0:bx0, y0:by0, x1:bx1, y1:by1 };
+        } catch(_){}
+      }
       try { for(var i=0;i<lines.length;i++){ var lw=cv.textWidth(lines[i], Math.round(size), {font:famOf(e), literal:true}); if(lw>tw)tw=lw; } } catch(_){ tw=w; }
       // acopera orice aliniere (stanga/dreapta/centru) fara sa umfle la tot ecranul pt. texte mari:
       // marginea maxima de o parte = max(w/2, tw-w/2, tw/2); + o bordura pt. anti-aliasing.
       hx = Math.max(w/2, tw - w/2, tw/2) + size*0.5 + 12;
       hy = Math.max(h/2, lines.length*size*1.15/2 + size*0.7) + 12;
     } else if(layer.shape==='needle'){
-      var R=Math.max(h, w)+ (e.thickness||0) + 12; hx=R; hy=R;   // acul se intinde pe lungimea h
+      /* poligonul real al acului rotit + butucul (inainte: patrat de raza h -> dreptunghiuri murdare de 10x mai mari) */
+      var na=(e._rot||0)*Math.PI/180, nc=Math.cos(na), ns=Math.sin(na), nx0=1e9, ny0=1e9, nx1=-1e9, ny1=-1e9, nhr=w*0.9+3;
+      [[0,-h],[w/2,0],[0,h*0.12],[-w/2,0]].forEach(function(q){ var rx=cx+q[0]*nc-q[1]*ns, ry=cy+q[0]*ns+q[1]*nc;
+        if(rx<nx0)nx0=rx; if(rx>nx1)nx1=rx; if(ry<ny0)ny0=ry; if(ry>ny1)ny1=ry; });
+      return { x0:Math.min(nx0,cx-nhr)-3, y0:Math.min(ny0,cy-nhr)-3, x1:Math.max(nx1,cx+nhr)+3, y1:Math.max(ny1,cy+nhr)+3 };
     } else {
-      hx = hy = Math.sqrt(w*w+h*h)/2 + (e.thickness||0) + 12;    // orice cutie w x h rotita incape in raza hypot/2
+      /* bbox STRANS pe forma reala (inainte: patrat de raza hypot/2 + 12 pt. orice forma -> un inel de 460px
+         murdarea 726x726 si orice schimbare de turatie retrimitea aproape tot ecranul) */
+      var sh2=layer.shape, ang2=(e._rot||0)*Math.PI/180, ca=Math.abs(Math.cos(ang2)), sa=Math.abs(Math.sin(ang2));
+      if(sh2==='ring'||sh2==='tick'){ hx=hy=Math.min(w,h)/2+4; }
+      else if(sh2==='dot'){ hx=hy=Math.min(w,h)/2+3; }
+      else if(sh2==='custom'){
+        var pp=(e.points||[[0,0],[1,0],[1,1],[0,1]]), c0=Math.cos(ang2), s0=Math.sin(ang2), cx0=1e9, cy0=1e9, cx1=-1e9, cy1=-1e9;
+        pp.forEach(function(q){ var lx=(q[0]-0.5)*w, ly=(q[1]-0.5)*h, rx=cx+lx*c0-ly*s0, ry=cy+lx*s0+ly*c0;
+          if(rx<cx0)cx0=rx; if(rx>cx1)cx1=rx; if(ry<cy0)cy0=ry; if(ry>cy1)cy1=ry; });
+        return { x0:cx0-3, y0:cy0-3, x1:cx1+3, y1:cy1+3 };
+      }
+      else { hx=(w*ca+h*sa)/2+3; hy=(w*sa+h*ca)/2+3; }          // block / bar (rotite sau nu)
     }
     return { x0:cx-hx, y0:cy-hy, x1:cx+hx, y1:cy+hy };
   }
