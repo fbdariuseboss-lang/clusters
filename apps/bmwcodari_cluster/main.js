@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.49)');
+DBG('main.js incarcat (v0.4.50)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -414,9 +414,23 @@ function startEngine(ctx){
   /* MASURATORI: intarzierea buclei de evenimente (cat de blocat e procesul) si cat de des vin datele din masina */
   var LAG={ max:0, sum:0, n:0 }, CARRATE={ rpm:0, spd:0, lastRpm:null, lastSpd:null, since:Date.now() };
   var lagAt=Date.now();
+  /* ISTORIC pe secunda (ultimele 45 s): ce facea masina (rpm, viteza) si ce a facut aplicatia (cadre, KB, blocaj) in acelasi timp
+     -> se vede direct daca lagul apare la accelerare si ce il produce */
+  var HIST=[], HS={ at:Date.now(), lagMax:0, fr:0, kb:0, rms:0, rn:0, pz:0, bl:0, gm:0, prev:null }, BLK=[];
+  function histTick(now){
+    var cur={ fr:ST.fulls+ST.parts, by:ST.bytes, rs:ST.sumMs, rf:ST.frames, pz:PACE.paced, bl:PACE.blocked, gm:gpu?gpu.sent:0 }, p=HS.prev||cur;
+    function dl(k){ return cur[k]>=p[k]?cur[k]-p[k]:cur[k]; }
+    var d=null; try { d=car?car.data():null; } catch(e){}
+    HIST.push({ t:now, rpm:d?d.rpm:null, spd:d?d.speed:null, fr:dl('fr'), kb:Math.round(dl('by')/1024), rms:dl('rf')?Math.round(dl('rs')/dl('rf')):0, lag:HS.lagMax, pz:dl('pz'), bl:dl('bl'), gm:dl('gm') });
+    if(HIST.length>45) HIST.shift();
+    HS.prev=cur; HS.lagMax=0; HS.at=now;
+  }
   var lagT=setInterval(function(){
     var now=Date.now(), l=Math.max(0, now-lagAt-50); lagAt=now;
     LAG.n++; LAG.sum+=l; if(l>LAG.max) LAG.max=l;
+    if(l>HS.lagMax) HS.lagMax=l;
+    if(l>250){ BLK.push({ t:now, ms:l, op:(LASTLONG&&now-LASTLONG.at<l+3000)?LASTLONG.name+' '+LASTLONG.ms:'-' }); if(BLK.length>12) BLK.shift(); }
+    if(now-HS.at>=1000) histTick(now);
     try { var d=car?car.data():null; if(d){ if(d.rpm!==CARRATE.lastRpm){ CARRATE.rpm++; CARRATE.lastRpm=d.rpm; } if(d.speed!==CARRATE.lastSpd){ CARRATE.spd++; CARRATE.lastSpd=d.speed; } } } catch(e){}
     // baza e vizibila dar piesele GPU nu apar nici dupa 25s -> nu lasam bordul fara ace. Numaram de cand se VEDE baza:
     // pe masina baza poate sta zeci de secunde in "stalled/waiting", iar piesele urca dupa ea (verificarea de 6s de la
@@ -535,7 +549,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.49');
+    L.push('bmwcodari loguri '+code+'  v0.4.50');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -571,8 +585,18 @@ function startEngine(ctx){
     var imStat=null; try { imStat=R.imageMem(); } catch(e){}
     try { var mu=process.memoryUsage(); L.push('memorie: RSS='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'/'+Math.round(mu.heapTotal/1048576)+'MB ext='+Math.round((mu.external||0)/1048576)+'MB'+(imStat?(' imagini='+imStat.n+'(~'+imStat.mb+'MB)'):'')+(engine.warming?' INCARC...':'')); } catch(e){}
     L.push('(masoara de la ultimul raport; apasa iar dupa un drum pt. fereastra noua)');
-    L.push('--- ultimele linii ---');
-    var out=L.concat(DIAG_LINES.slice(-10)).join('\n');
+    // ---- extins (paginile urmatoare) ----
+    L.push('=== ISTORIC/secunda (jos=nou): cadre, kb, rand ms, lag ms, pauze, plin, msg GPU');
+    HIST.slice(-30).forEach(function(h){ L.push((((Date.now()-h.t)/1000)|0)+'s in urma: rpm='+(h.rpm==null?'-':Math.round(h.rpm))+' v='+(h.spd==null?'-':Math.round(h.spd))+' | cadre='+h.fr+' kb='+h.kb+' rand='+h.rms+'ms lag='+h.lag+'ms pauze='+h.pz+' plin='+h.bl+' gpu_msg='+h.gm); });
+    L.push('=== BLOCAJE bucla >250ms (ultimele): '+(BLK.length?'':'niciunul'));
+    BLK.forEach(function(b){ L.push(' '+(((Date.now()-b.t)/1000)|0)+'s in urma: '+b.ms+'ms  ultima operatie lunga: '+b.op); });
+    L.push('=== ACE / PIESE GPU (unghi tinta, unghi trimis, cadru)');
+    if(gpu) gpu.pieces.forEach(function(p){ L.push(' '+p.name+' '+(p.bar?'BARA':'imagine')+' stare='+(gpu.states[p.ref]||'?')+(p.quad?' zona='+p.quad.x+','+p.quad.y+' '+p.quad.w+'x'+p.quad.h:'')+(p.rect?' rect='+p.rect.map(function(v){return Math.round(v);}).join(','):'')+(p.pivot?' pivot='+p.pivot.map(function(v){return Math.round(v);}).join(','):'')+' indreptat='+Math.round((p.off||0)*57.3)+'grd tinta='+(p.tgt==null?'-':fmt(p.tgt,1))+' trimis='+(p.sentAng==null?'-':fmt(p.sentAng,1))); });
+    else L.push(' (GPU oprit)');
+    L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm'].map(function(k){ return k+'='+get(k); }).join(' '));
+    try { L.push('proces: uptime='+Math.round(process.uptime())+'s cpu_user='+Math.round(process.cpuUsage().user/1000)+'ms cpu_sys='+Math.round(process.cpuUsage().system/1000)+'ms'); } catch(e){}
+    L.push('=== ULTIMELE EVENIMENTE (jurnal intern)');
+    var out=L.concat(DIAG_LINES.slice(-45)).join('\n');
     // reset fereastra: urmatorul raport masoara DOAR ce s-a intamplat intre timp (ex. un drum scurt)
     ST.frames=0; ST.skips=0; ST.sumMs=0; ST.maxMs=0; ST.pushMs=0; ST.pushMax=0; ST.fulls=0; ST.parts=0; ST.dirtySum=0; ST.bytes=0; ST.rectSum=0; ST.since=Date.now();
     return out;
@@ -583,6 +607,7 @@ function startEngine(ctx){
     var code=genCode();
     engine.logReport = buildReport(code);
     engine.logState = { sending:false, code:code, status:'Fotografiaza ecranul si trimite-mi poza:', at:Date.now() };
+    engine.logPage = 0;
   };
   engine.sendLogs = function(){
     if(engine.logState.sending) return;
@@ -730,39 +755,45 @@ function drawLauncher(c, engine){
 /* ecranul LOGURI / DIAGNOSTIC: buton mare de trimis + codul rezultat */
 function drawLogs(c, engine){
   c.clear(BG);
-  c.fillRect(0,0,1600,104,[26,26,26,255]); c.fillRect(0,104,1600,3,RED);
-  c.text('Loguri / Diagnostic', 40, 60, 36, INK, {font:'bold',literal:true});
-  c.text('Trimite prin retea, SAU arata pe ecran si fa poza (merge mereu)', 40, 90, 20, MUT, {font:'label',literal:true});
+  c.fillRect(0,0,1600,56,[26,26,26,255]); c.fillRect(0,56,1600,3,RED);
+  c.text('Loguri / Diagnostic', 30, 40, 30, INK, {font:'bold',literal:true});
   // buton Inapoi
-  c.roundRect(1388, 32, 172, 56, 12, PANEL); c.strokeRoundRect(1388,32,172,56,12,1,LINE);
-  c.text('< Inapoi', 1410, 68, 24, INK, {font:'bold',literal:true});
-  c.target(1388,32,172,56, function(){ engine.ui.tab='boards'; }, 'logs:back', 10);
-  var st=engine.logState||{}, busy=!!st.sending, bx=40,bw=1520;
-  // butoane mai mici -> lasa mai mult loc raportului (butoanele una langa alta)
-  var by=124, bh=64, halfw=(bw-14)/2;
-  c.roundRect(bx,by,halfw,bh,14, busy?PANEL:RED);
+  c.roundRect(1430, 8, 140, 42, 10, PANEL); c.strokeRoundRect(1430,8,140,42,10,1,LINE);
+  c.text('< Inapoi', 1448, 39, 22, INK, {font:'bold',literal:true});
+  c.target(1430,8,140,42, function(){ engine.ui.tab='boards'; }, 'logs:back', 10);
+  var st=engine.logState||{}, busy=!!st.sending;
+  // un singur rand de butoane: TRIMITE | ARATA | < PREC | URM >
+  var by=68, bh=48, bx=30, gap=10, wTr=300, wSh=300, wNav=190;
+  c.roundRect(bx,by,wTr,bh,12, busy?PANEL:RED);
   var lbl=busy?'SE TRIMITE...':'TRIMITE (retea)';
-  c.text(lbl, bx+halfw/2 - tw(c,lbl,28)/2, by+bh/2+10, 28, INK, {font:'bold',literal:true});
-  if(!busy) c.target(bx,by,halfw,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
-  var b2x=bx+halfw+14;
-  c.roundRect(b2x,by,halfw,bh,14, PANEL_ACT); c.strokeRoundRect(b2x,by,halfw,bh,14,2,RED);
-  var l2='ARATA PE ECRAN (poza)';
-  c.text(l2, b2x+halfw/2 - tw(c,l2,26)/2, by+bh/2+9, 26, INK, {font:'bold',literal:true});
-  c.target(b2x,by,halfw,bh, function(){ engine.showLogs(); }, 'logs:show', 10);
-  // status
-  var ry=by+bh+26;
-  if(st.status){ var warn=(String(st.status).indexOf('Eroare')>=0||String(st.status).indexOf('nu ')>=0||String(st.status).indexOf('Fotograf')>=0);
-    c.text(st.status, bx, ry, 20, (warn?[255,170,80,255]:MUT), {font:'label',literal:true}); }
-  else { c.text('Daca reteaua da eroare, apasa "ARATA PE ECRAN" si fa poza.', bx, ry, 20, MUT, {font:'label',literal:true}); }
-  // RAPORT pe ecran, pe DOUA COLOANE + font mic, ca sa incapa TOT (telemetrie, gear, memorie)
-  var rep=engine.logReport;
-  if(rep){ var lines=String(rep).split('\n');
-    var yy=ry+22, lh=18, fs=14, colW=bw/2, perCol=Math.max(1,Math.floor((712-yy)/lh));
-    var ncol=lines.length>perCol?2:1, used=Math.min(lines.length, perCol*ncol);
-    var rows=Math.min(perCol, lines.length);
-    c.fillRect(bx, yy-6, bw, rows*lh+12, [12,12,14,255]); c.strokeRoundRect(bx,yy-6,bw,rows*lh+12,2,1,LINE);
-    for(var i=0;i<used;i++){ var col=Math.floor(i/perCol), row=i%perCol;
-      c.text(lines[i], bx+14+col*colW, yy+row*lh+14, fs, (i===0?RED:INK), {font:'label',literal:true}); }
+  c.text(lbl, bx+wTr/2-tw(c,lbl,24)/2, by+32, 24, INK, {font:'bold',literal:true});
+  if(!busy) c.target(bx,by,wTr,bh, function(){ engine.sendLogs(); }, 'logs:send', 10);
+  var x2=bx+wTr+gap;
+  c.roundRect(x2,by,wSh,bh,12, PANEL_ACT); c.strokeRoundRect(x2,by,wSh,bh,12,2,RED);
+  var l2='ARATA PE ECRAN';
+  c.text(l2, x2+wSh/2-tw(c,l2,24)/2, by+32, 24, INK, {font:'bold',literal:true});
+  c.target(x2,by,wSh,bh, function(){ engine.showLogs(); }, 'logs:show', 10);
+  // paginare: 15 randuri pe pagina, text mare ca sa se citeasca din poza
+  var rep=engine.logReport, PER=15, lines=[];
+  if(rep) String(rep).split('\n').forEach(function(s){ while(s.length>118){ lines.push(s.slice(0,118)); s='   '+s.slice(118); } lines.push(s); });
+  var pages=Math.max(1,Math.ceil(lines.length/PER)), pg=Math.max(0,Math.min(pages-1, engine.logPage||0)); engine.logPage=pg;
+  var x3=x2+wSh+gap+20, x4=x3+wNav+gap;
+  c.roundRect(x3,by,wNav,bh,12, pg>0?PANEL_ACT:PANEL); c.strokeRoundRect(x3,by,wNav,bh,12,2,pg>0?RED:LINE);
+  c.text('< PREC', x3+wNav/2-tw(c,'< PREC',24)/2, by+32, 24, INK, {font:'bold',literal:true});
+  if(pg>0) c.target(x3,by,wNav,bh, function(){ engine.logPage=pg-1; }, 'logs:prev', 10);
+  c.roundRect(x4,by,wNav,bh,12, pg<pages-1?RED:PANEL);
+  c.text('URM >', x4+wNav/2-tw(c,'URM >',24)/2, by+32, 24, INK, {font:'bold',literal:true});
+  if(pg<pages-1) c.target(x4,by,wNav,bh, function(){ engine.logPage=pg+1; }, 'logs:next', 10);
+  c.text('Pagina '+(pg+1)+'/'+pages, x4+wNav+14, by+32, 22, MUT, {font:'bold',literal:true});
+  var ry=by+bh+22;
+  if(st.status) c.text(st.status, bx, ry, 18, MUT, {font:'label',literal:true});
+  else c.text('Apasa "ARATA PE ECRAN", fotografiaza FIECARE pagina (URM >).', bx, ry, 18, MUT, {font:'label',literal:true});
+  if(rep){
+    var yy=ry+10, lh=23, top=yy;
+    c.fillRect(20, top, 1560, PER*lh+10, [12,12,14,255]); c.strokeRoundRect(20,top,1560,PER*lh+10,2,1,LINE);
+    for(var i=0;i<PER;i++){ var s=lines[pg*PER+i]; if(s==null) break;
+      var hdr=/^(>>>|===)/.test(s);
+      c.text(s, 32, top+19+i*lh, 20, (pg===0&&i===0)?RED:(hdr?[255,200,90,255]:INK), {font:'label',literal:true}); }
   }
 }
 
@@ -780,7 +811,7 @@ mgu.run({
         var st=engine.gpuState?engine.gpuState():null, busy=engine.preparing&&engine.preparing();
         if(engine.ui.tab!=='logs' && !busy && engine.thumbStep) engine.thumbStep();   // o bucata de miniatura, nu in timp ce pregatim ceasul
         var now=Date.now(), L=engine.logState||{};
-        var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length].join('|');
+        var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length, engine.logPage||0].join('|');
         var reopened=now-tickAt>1000; tickAt=now;
         if(key===drawnKey && !reopened && now-drawnAt<3000) return;
         drawnKey=key; drawnAt=now;
