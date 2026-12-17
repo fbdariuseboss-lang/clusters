@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.53)');
+DBG('main.js incarcat (v0.4.54)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -156,6 +156,35 @@ function startEngine(ctx){
   engine.curDesign = pickDesign();
   log.info('bmwcodari: bord ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
 
+  /* S / M: car.js cauta doar cateva nume de campuri si pe unele masini nu gaseste nimic -> ramanea mereu D.
+     Ascultam separat TOATE campurile cutiei, le scriem in raport (GEAR campuri) si cautam S/M in orice camp. */
+  var gbRaw = { gb:'-', pt:'-' }, gbSeen = {}, gbProg = null, gbProgFrom = '';
+  function gbScan(o, tag){
+    var found = null, from = '';
+    Object.keys(o||{}).forEach(function(k){
+      var v=o[k]; if(v!==null && typeof v==='object') return;
+      var x=String(v).toUpperCase();
+      if(k==='statusActualGearDrive' || /StageDrive/.test(k) || /SelectionDrive/.test(k)) return;
+      if(/NOT|INACTIVE|INVALID|SIGNAL|UNKNOWN|OFF|NO_|^NULL$|^FALSE$|^0$/.test(x)) return;
+      var on = (v===true || v===1 || v==='1');
+      if(/manu|tip|paddle|shift/i.test(k) && (on || /MANU|TIPP|^M$|^M_|_M$|ACTIVE|ON/.test(x))) { found='M'; from=tag+'.'+k+'='+v; return; }
+      if(/sport/i.test(k) && (on || /SPORT|ACTIVE|ON|^S$/.test(x))) { if(found!=='M'){ found='S'; from=tag+'.'+k+'='+v; } return; }
+      if(/program|mode|range|select|lever|position|drivelogic|dsp|gearboxmode/i.test(k)){
+        if(/MANU|TIPP|^M$|^M_|_M$|^M\d/.test(x)) { found='M'; from=tag+'.'+k+'='+v; }
+        else if(/SPORT|^S$|_S$|^DS$|^S\d/.test(x) && found!=='M') { found='S'; from=tag+'.'+k+'='+v; }
+      }
+    });
+    return found ? { p:found, from:from } : null;
+  }
+  function gbOnData(tag, v){
+    try {
+      var js=JSON.stringify(v); gbRaw[tag]=js.length>300?js.slice(0,300)+'...':js;
+      if(!gbSeen[tag+js]){ gbSeen[tag+js]=1; if(Object.keys(gbSeen).length<=60) diagAdd('cutie '+tag+': '+gbRaw[tag]); }
+      var r=gbScan(v, tag);
+      if(tag==='gb'){ gbProg=r?r.p:null; gbProgFrom=r?r.from:''; }
+      else if(!gbProg && r){ gbProg=r.p; gbProgFrom=r.from; }
+    } catch(e){}
+  }
   var ext = { ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1 };
   var extra = {
     'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
@@ -187,9 +216,9 @@ function startEngine(ctx){
                  : (ext.driveM!=null) ? ext.driveM
                  : (ext.driveFes!=null ? ext.driveFes : 0);
     // %gear_mode%: litera selectorului P/R/N/D/S/M (cod GEAR_MODE: D0 S1 N2 R3 M4 P5)
-    var stg=d.stage, prog;
+    var stg=d.stage, prog, pr=(d.program==='M'||d.program==='S')?d.program:(gbProg||'D');
     if(stg==='P') prog=5; else if(stg==='R') prog=3; else if(stg==='N') prog=2;
-    else if(d.program==='M') prog=4; else if(d.program==='S') prog=1; else prog=0;   // D sau mers inainte
+    else if(pr==='M') prog=4; else if(pr==='S') prog=1; else prog=0;   // D sau mers inainte
     var gn=gearNum(d);
     // %gear_number%: treapta efectiva 1..8 DOAR cand mergi inainte; gol (0) in P / R / N
     var cutie = (stg==='P'||stg==='R'||stg==='N') ? 0 : ((gn>=1&&gn<=8)? gn : 0);
@@ -570,7 +599,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.53');
+    L.push('bmwcodari loguri '+code+'  v0.4.54');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -599,6 +628,7 @@ function startEngine(ctx){
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
+      L.push('GEAR campuri: gb='+gbRaw.gb+' | pt='+gbRaw.pt+' | S/M gasit='+(gbProg?gbProg+' ('+gbProgFrom+')':'nimic'));
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
       L.push('temp apa='+fmt(sig.temp_apa)+' ext='+fmt(sig.temp_ext)+' unit='+(ext.tempUnit===0?'F':'C')); }
@@ -657,6 +687,7 @@ function startEngine(ctx){
   try {
     car = new Car(ctx, ['rpm','speed','temps','gear','torque'], extra);
     try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){}
+    try { if(ctx.signals && ctx.signals.watch){ ctx.signals.watch('de.bmw.infrastructure.VehicleInformation','1',{ statusGearboxDrive:function(v){ gbOnData('gb',v); }, DataPowerTrain2:function(v){ gbOnData('pt',v); } }, log).then(function(s){ DBG('cutie: watcher propriu '+(s&&s.error?'eroare '+s.error:'ok')); }, function(e){ DBG('cutie watcher: '+(e&&e.message||e)); }); } } catch(e){ DBG('cutie watcher exc: '+(e&&e.message||e)); }
     if(Waze){ try { waze = new Waze({ dataDir: ctx.dataDir }, log, function(){}); waze.start(); } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; } }
 
     cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
