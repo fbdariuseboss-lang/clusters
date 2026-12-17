@@ -15,7 +15,7 @@
    renderer-ului -> fallback automat la calea veche.
    ============================================================================ */
 
-var MAX_PIECES = 6;                       // 8 straturi pe conexiune: 1 baza + max 6 piese
+var MAX_PIECES = 6, MAX_TEXT = 8, NC = 12, FONT_AW = 512, TEXT_BUDGET = 3 * 1048576;                       // 8 straturi pe conexiune: 1 baza + max 6 piese
 /* Memoria de pixeli e mica: 16MB pentru TOATE aplicatiile, numarata de 2x, iar stratul de baza ia ~11MB. Pe
    masina (X4 M) asset-urile de 4.4MB au fost refuzate. Trepte de micsorare: daca renderer-ul zice "memory is
    full" trecem la treapta urmatoare. clip/occ/soft/ac = de cate ori injumatatim (occ<0 = fara masca). */
@@ -24,6 +24,80 @@ var LEVELS = [
   { clip: 1, occ: 2, soft: 2, ac: 1 },    // ~0.8MB
   { clip: 2, occ: 3, soft: 2, ac: 1 }     // ~0.5MB
 ];
+/* TEXT PE GPU: atlasul de glife (r8) se urca o data, iar la fiecare schimbare de text trimitem doar cateva numere
+   (pozitiile glifelor) - ca la ace; nu mai trece nimic prin stratul de pixeli. Foloseste a doua conexiune
+   (8 straturi pe conexiune). u_g = (x,y,w,h) in atlas, u_d = (x,y,scara) in strat. v_uv (0,0) e sus-stanga. */
+var TEXT_FS = [
+  '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+  'precision highp float;',
+  '#else',
+  'precision mediump float;',
+  '#endif',
+  'varying vec2 v_uv;',
+  'uniform sampler2D u_font;',
+  'uniform sampler2D u_mask;',
+  'uniform float u_useMask;',
+  'uniform vec2 u_size;',
+  'uniform vec2 u_as;',
+  'uniform vec2 u_muv;',
+  'uniform vec4 u_col;',
+  'uniform float u_n;',
+  'uniform vec4 u_g[' + NC + '];',
+  'uniform vec4 u_d[' + NC + '];',
+  'void main() {',
+  '    vec2 P = v_uv * u_size;',
+  '    float ink = 0.0;',
+  '    for (int i = 0; i < ' + NC + '; i++) {',
+  '        if (float(i) >= u_n) break;',
+  '        vec4 g = u_g[i];',
+  '        vec4 d = u_d[i];',
+  '        vec2 gp = (P - d.xy) / d.z;',
+  '        if (gp.x > -1.0 && gp.x < g.z + 1.0 && gp.y > -1.0 && gp.y < g.w + 1.0) ink = max(ink, texture2D(u_font, (g.xy + gp) / u_as).r);',
+  '    }',
+  '    float m = u_useMask > 0.5 ? texture2D(u_mask, v_uv * u_muv).r : 1.0;',
+  '    gl_FragColor = vec4(u_col.rgb, u_col.a * ink * m);',
+  '}'
+].join('\n');
+
+/* ce caractere si cate pot aparea intr-un text cu %tokeni% (necunoscut -> ramane pe CPU) */
+var DIG = '0123456789';
+var TOKCH = {
+  '%viteza%': [DIG + '-', 3], '%turatie%': [DIG, 4], '%temp_apa%': [DIG + '-', 3], '%temp_ext%': [DIG + '-', 3], '%combustibil%': [DIG, 3],
+  '%treapta_cutie%': [DIG, 1], '%cuplu%': [DIG + '-', 4], '%cuplu_max%': [DIG, 4], '%putere%': [DIG + '-', 4], '%putere_max%': [DIG, 4],
+  '%km%': [DIG, 5], '%procent_baterie%': [DIG, 3], '%kw_baterie%': [DIG + '-', 4], '%consum%': [DIG + '.-', 5], '%consum_tip_valoare%': [DIG + '.-', 5],
+  '%ora%': [DIG + ':', 5], '%treapta_manual%': ['PRNDSM', 1], '%treapta%': ['PD' + DIG, 2],
+  '%u_viteza%': ['km/hmp', 4], '%u_temp%': ['\u00b0CF', 2], '%u_putere%': ['kWCPhp', 2], '%u_dist%': ['kmi', 2], '%temperatura_afara%': [DIG + '-\u00b0CF', 5]
+};
+var TOKALIAS = { '%speed%': '%viteza%', '%rpm%': '%turatie%', '%coolant_temp%': '%temp_apa%', '%outside_temp%': '%temp_ext%', '%fuel%': '%combustibil%', '%gear%': '%treapta%',
+  '%gear_mode%': '%treapta_manual%', '%gear_number%': '%treapta_cutie%', '%power%': '%putere%', '%range%': '%km%', '%clock%': '%ora%', '%unit_speed%': '%u_viteza%',
+  '%unit_temp%': '%u_temp%', '%unit_power%': '%u_putere%', '%unit_dist%': '%u_dist%', '%torque%': '%cuplu%', '%torque_max%': '%cuplu_max%', '%power_max%': '%putere_max%',
+  '%outside_temp_unit%': '%temperatura_afara%' };
+function textSpec(tpl) {      // { chars, max } sau null
+  var set = {}, max = 0, ok = true;
+  String(tpl || '').replace(/%[^%]+%|[^%]+|%/g, function (m) {
+    if (m.charAt(0) === '%' && m.length > 1) {
+      var t = TOKALIAS[m] || m, d = TOKCH[t]; if (!d) { ok = false; return; }
+      for (var i = 0; i < d[0].length; i++) set[d[0].charAt(i)] = 1; max += d[1];
+    } else { for (var j = 0; j < m.length; j++) set[m.charAt(j)] = 1; max += m.length; }
+  });
+  return ok ? { chars: Object.keys(set).join(''), max: max } : null;
+}
+/* strat de text care poate merge pe GPU: o linie, culoare/opacitate/text schimbate doar prin conditii */
+function textCandidate(n) {
+  if (!n || n.type !== 'text' || n.visible === false || n.clip || !/%[^%]+%/.test(n.text || '') || /\n/.test(n.text || '')) return null;
+  var b = n.bindings || [], i;
+  for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return null;
+  var c = n.conditions || [], spec = textSpec(n.text), all = (n.text || '');
+  if (!spec) return null;
+  for (i = 0; i < c.length; i++) {
+    var th = c[i].then || {}; if (!okKeys(th, ['opacity', 'visible', 'color', 'text'])) return null;
+    if (th.text != null) { if (/\n/.test(th.text)) return null; var s2 = textSpec(th.text); if (!s2) return null; all += th.text; spec.max = Math.max(spec.max, s2.max); spec.chars += s2.chars; }
+  }
+  var u = {}; spec.chars.split('').forEach(function (ch) { u[ch] = 1; }); spec.chars = Object.keys(u).join('');
+  if (spec.max > NC || /[^\u0020-\u007e\u00b0]/.test(spec.chars)) return null;
+  return spec;
+}
+
 var TICK_MS = 16, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
@@ -36,6 +110,7 @@ var FS = [
   'uniform sampler2D u_src;',
   'uniform sampler2D u_mask;',
   'uniform float u_useMask;',
+  'uniform vec2 u_muv;',
   'uniform vec2 u_size;',
   'uniform vec2 u_pivot;',
   'uniform vec4 u_rect;',
@@ -48,7 +123,7 @@ var FS = [
   '    vec2 t = (l - u_rect.xy) / u_rect.zw;',
   '    if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { gl_FragColor = vec4(0.0); return; }',
   '    vec4 col = texture2D(u_src, t);',
-  '    float m = u_useMask > 0.5 ? texture2D(u_mask, v_uv).r : 1.0;',
+  '    float m = u_useMask > 0.5 ? texture2D(u_mask, v_uv * u_muv).r : 1.0;',
   '    gl_FragColor = vec4(col.rgb, col.a * m * u_op);',
   '}'
 ].join('\n');
@@ -188,6 +263,17 @@ function straighten(im, th) {
   return { u0: u0, v0: v0, tex: { w: cw, h: ch, ch: 4, data: out } };
 }
 
+/* r8 cu latimea multiplu de 4: un rand de 157 octeti poate fi citit cu pas 160 -> masca inclinata -> acul "taiat" */
+function pad4(img) {
+  if (img.ch !== 1 || img.w % 4 === 0) return { img: img, k: 1 };
+  var pw = (img.w + 3) & ~3, out = Buffer.alloc(pw * img.h), y, x;
+  for (y = 0; y < img.h; y++) {
+    img.data.copy(out, y * pw, y * img.w, (y + 1) * img.w);
+    for (x = img.w; x < pw; x++) out[y * pw + x] = img.data[y * img.w + img.w - 1];
+  }
+  return { img: { w: pw, h: img.h, ch: 1, data: out }, k: img.w / pw };
+}
+
 function createGpu(R, design, opts) {
   opts = opts || {};
   var log = opts.log || function () {};
@@ -199,23 +285,26 @@ function createGpu(R, design, opts) {
     if (leaves[i].src) uses[leaves[i].src] = (uses[leaves[i].src] || 0) + 1;
     if (leaves[i].fillSrc) uses[leaves[i].fillSrc] = (uses[leaves[i].fillSrc] || 0) + 1;
   }
-  var idx = 0;
+  var idx = 0, nText = 0, textCl = (opts.text && opts.fonts && opts.getClient) ? opts.getClient(1) : null;
   for (i = 0; i < units.length; i++) {
-    var u = units[i];
-    if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
+    var u = units[i], tspec = null;
+    if (u.length === 1 && textCl && nText < MAX_TEXT && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); nText++; }
+    else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
     else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length === 2 && candidate(u[1]) && !R.unitDynamic([u[0]])) pieces.push({ leaf: u[1], base: u[0], index: idx + 1 });
     idx += u.length;
   }
   if (!pieces.length) return null;
-  if (pieces.length > MAX_PIECES) pieces.length = MAX_PIECES;
+  var imgN = 0; pieces = pieces.filter(function (p) { return p.text || ++imgN <= MAX_PIECES; });
   for (i = 0; i < pieces.length; i++) pieces[i].name = String(pieces[i].leaf.name || ('piesa' + i)).slice(0, 24);
 
   var G = {
     pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
     live: false, failed: null, sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
-  var next = 0, timer = null, cr = null, getSig = null, lastTick = 0;
+  var next = 0, timer = null, cr = null, getSig = null, lastTick = 0, textBytes = 0;
+  function clOf(p) { return p.cl || cr; }
+  G.stateOf = function (p) { return G.states[(p.ci || 0) + ':' + p.ref] || ''; };
 
   /* ---- 1) sursa fiecarei piese + dreptunghiul in care se poate misca (un pas = o piesa) ---- */
   function prepBar(p) {
@@ -256,7 +345,57 @@ function createGpu(R, design, opts) {
     return true;
   }
 
+  /* ---- text: atlas cu glifele necesare + zona stratului ---- */
+  function prepText(p) {
+    var n = p.leaf, e = R.effective({}, n), size = Math.round((e.fontSize || 40) * e._scale) || 1, fam = R.famOf(e);
+    var f = opts.fonts.get(fam, size, 'A');
+    if (!f || !f.alpha) { p.dead = true; return; }
+    var sc = size / f.size, cells = {}, x = 0, y = 0, rowH = 0, i, cp, g, key;
+    var chars = p.spec.chars, minTop = 1e9, maxBot = -1e9, maxAdv = 0, list = [];
+    for (i = 0; i < chars.length; i++) {
+      cp = chars.charCodeAt(i); key = f.glyphs[cp] ? cp : 63; g = f.glyphs[key]; if (!g || cells[key]) continue;
+      var cw = g[2] + 2, chh = g[3] + 2;
+      if (g[2] && g[3]) {
+        if (x + cw > FONT_AW) { x = 0; y += rowH; rowH = 0; }
+        cells[key] = { ax: x + 1, ay: y + 1, w: g[2], h: g[3], gx: g[0], gy: g[1] };
+        x += cw; if (chh > rowH) rowH = chh;
+        if (g[5] * sc < minTop) minTop = g[5] * sc; if ((g[5] + g[3]) * sc > maxBot) maxBot = (g[5] + g[3]) * sc;
+      }
+      if (g[6] * sc > maxAdv) maxAdv = g[6] * sc;
+    }
+    var AH = Math.max(4, y + rowH), data = Buffer.alloc(FONT_AW * AH);
+    for (key in cells) { var c = cells[key]; for (var r = 0; r < c.h; r++) f.alpha.copy(data, (c.ay + r) * FONT_AW + c.ax, (c.gy + r) * f.atlasW + c.gx, (c.gy + r) * f.atlasW + c.gx + c.w); }
+    if (AH > 2048 || textBytes + FONT_AW * AH * 2 > TEXT_BUDGET) { p.dead = true; return; }
+    textBytes += FONT_AW * AH * 2;
+    p.f = f; p.sc = sc; p.size = size; p.cells = cells; p.atlas = { w: FONT_AW, h: AH, ch: 1, data: data };
+    var w = (e.width || 100) * e._scale, ax = e._cx + (e.align === 'left' ? -w / 2 : e.align === 'right' ? w / 2 : 0), yb = e._cy + size * 0.34;
+    var mw = p.spec.max * maxAdv + 10, al = e.align || 'center';
+    var x0 = al === 'left' ? ax - 6 : al === 'right' ? ax - mw : ax - mw / 2 - 6, x1 = al === 'left' ? ax + mw : al === 'right' ? ax + 6 : ax + mw / 2 + 6;
+    var qx0 = Math.max(0, Math.floor(x0)), qx1 = Math.min(W, Math.ceil(x1)), qy0 = Math.max(0, Math.floor(yb + minTop - 3)), qy1 = Math.min(H, Math.ceil(yb + maxBot + 3));
+    if (qx1 <= qx0 || qy1 <= qy0) { p.dead = true; return; }
+    p.quad = { x: qx0, y: qy0, w: qx1 - qx0, h: qy1 - qy0 };
+    p.ax = ax; p.yb = yb; p.al = al; p.occ = null; p.baseA = null; p.lastStr = null; p.lastCol = null;
+  }
+  function layoutText(p, str) {
+    var f = p.f, sc = p.sc, i = 0, cp, g, w = 0, ch, arr = [];
+    for (ch of String(str)) { cp = ch.codePointAt(0); g = f.glyphs[cp] || f.glyphs[63]; if (g) { arr.push([cp, g]); w += g[6] * sc; } }
+    var pen = p.al === 'center' ? p.ax - w / 2 : p.al === 'right' ? p.ax - w : p.ax, G4 = [], D4 = [];
+    for (i = 0; i < arr.length && G4.length < NC * 4; i++) {
+      cp = arr[i][0]; g = arr[i][1]; var key = f.glyphs[cp] ? cp : 63, c = p.cells[key];
+      if (c && g[2] && g[3]) {
+        var dx = pen + g[4] * sc - p.quad.x, dy = p.yb + g[5] * sc - p.quad.y;
+        if (sc === 1) { dx = Math.round(dx + p.quad.x) - p.quad.x; dy = Math.round(dy + p.quad.y) - p.quad.y; }   // scara 1: CPU-ul copiaza pixel cu pixel (cel mai apropiat), nu interpoleaza
+        G4.push(c.ax, c.ay, c.w, c.h); D4.push(dx, dy, sc, 0);
+      }
+      pen += g[6] * sc;
+    }
+    var n = G4.length / 4;
+    while (G4.length < NC * 4) { G4.push(0, 0, 0, 0); D4.push(0, 0, 1, 0); }
+    return { n: n, g: G4, d: D4 };
+  }
+
   function prepPiece(p) {
+    if (p.text) return prepText(p);
     if (p.bar) return prepBar(p);
     var n = p.leaf, im = R.decodePNG(n.src);
     if (!im || !im._ob || im._ob.empty) { p.dead = true; return; }
@@ -334,6 +473,7 @@ function createGpu(R, design, opts) {
     if (next >= pieces.length) return true;
     var t = Date.now(), p = pieces[next++];
     try { prepPiece(p); } catch (e) { p.dead = true; log('gpu prep "' + p.name + '": ' + (e && e.message || e)); }
+    if (p.text && p.dead) { var hi = G.hide.indexOf(p.leaf); if (hi >= 0) G.hide.splice(hi, 1); pieces.splice(pieces.indexOf(p), 1); next--; log('gpu text "' + p.name + '" ramane pe CPU'); }
     G.prepMs += Date.now() - t;
     return next >= pieces.length;
   };
@@ -402,7 +542,7 @@ function createGpu(R, design, opts) {
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
       // o piesa scoasa din stratul de baza TREBUIE sa apara pe GPU; altfel renuntam cu totul
-      if (p.dead || !p.quad || (!p.bar && !buildMask(p))) return G.fail('nu pot pregati piesa "' + p.name + '"');
+      if (p.dead || !p.quad || (!p.bar && !buildMask(p))) return p.text ? G.failText('nu pot pregati textul "' + p.name + '"') : G.fail('nu pot pregati piesa "' + p.name + '"');
     }
     G.prepMs += Date.now() - t;
     send();
@@ -410,11 +550,31 @@ function createGpu(R, design, opts) {
 
   function shrink(img, times) { for (var i = 0; i < times && img.w > 16 && img.h > 4; i++) img = half(img); return img; }
 
+  function sendText(p, i) {
+    var c = p.cl, q = p.quad, a = p.atlas, mask = (p.mask && LEVELS[G.level].occ >= 0) ? shrink(p.mask, LEVELS[G.level].occ) : null, pm = mask ? pad4(mask) : null;
+    var font = c.asset({ target: 'panel', format: 'r8', w: a.w, h: a.h, sampling: 'bilinear' });
+    var maskRef = mask ? c.asset({ target: 'panel', format: 'r8', w: pm.img.w, h: pm.img.h, sampling: 'bilinear' }) : 0;
+    var ref = c.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: TEXT_FS });
+    p.srcRef = font; p.maskRef = maskRef; p.ref = ref;
+    if (!font || !ref || (mask && !maskRef)) return false;
+    c.pixels(font, null, a.data); c.bind(ref, 'u_font', font);
+    if (maskRef) { c.pixels(maskRef, null, pm.img.data); c.bind(ref, 'u_mask', maskRef); } else c.bind(ref, 'u_mask', font);
+    c.uniform(ref, 'u_useMask', [maskRef ? 1 : 0]); c.uniform(ref, 'u_muv', [maskRef ? pm.k : 1, 1]);
+    c.uniform(ref, 'u_size', [q.w, q.h]); c.uniform(ref, 'u_as', [a.w, a.h]);
+    c.uniform(ref, 'u_n', [0]); c.uniform(ref, 'u_col', [1, 1, 1, 0]);
+    var z = []; for (var k = 0; k < NC * 4; k++) z.push(0);
+    c.uniform(ref, 'u_g', z, { type: 'vec4' }); c.uniform(ref, 'u_d', z, { type: 'vec4' });
+    p.lastStr = null; p.lastCol = null; p.nsent = 0;
+    p.info = p.name + ' TEXT ' + q.w + 'x' + q.h + ' atlas=' + a.w + 'x' + a.h + ' glife=' + Object.keys(p.cells).length + (mask ? ' masca=' + mask.w + 'x' + mask.h : '');
+    return true;
+  }
+
   function send() {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
       p.cur = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
+      if (p.text) { if (!sendText(p, i)) return G.failText('creare refuzata local pentru textul "' + p.name + '"'); bytes += p.atlas.data.length * 2; log('gpu strat ' + p.ref + ': ' + p.info); continue; }
       if (p.bar) {
         if (!sendBar(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
         log('gpu strat ' + p.ref + ': ' + p.info);
@@ -424,15 +584,16 @@ function createGpu(R, design, opts) {
       var times = p.base ? L.clip : L.occ;
       var mask = (p.mask && times >= 0) ? shrink(p.mask, times) : null;
       var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: src.w, h: src.h, sampling: 'bilinear' });
-      var maskRef = mask ? cr.asset({ target: 'panel', format: 'r8', w: mask.w, h: mask.h, sampling: 'bilinear' }) : 0;
+      var pm = mask ? pad4(mask) : null, maskRef = mask ? cr.asset({ target: 'panel', format: 'r8', w: pm.img.w, h: pm.img.h, sampling: 'bilinear' }) : 0;
       var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: p.quad.x, y: p.quad.y, w: p.quad.w, h: p.quad.h, fs: FS });
       p.srcRef = srcRef; p.maskRef = maskRef; p.ref = ref;
       if (!srcRef || !ref || (mask && !maskRef)) return G.fail('creare refuzata local pentru "' + p.name + '"');
       cr.pixels(srcRef, null, src.data);
       cr.bind(ref, 'u_src', srcRef);
-      if (maskRef) { cr.pixels(maskRef, null, mask.data); cr.bind(ref, 'u_mask', maskRef); }
+      if (maskRef) { cr.pixels(maskRef, null, pm.img.data); cr.bind(ref, 'u_mask', maskRef); }
       else cr.bind(ref, 'u_mask', srcRef);
       cr.uniform(ref, 'u_useMask', [maskRef ? 1 : 0]);
+      cr.uniform(ref, 'u_muv', [maskRef ? pm.k : 1, 1]);
       cr.uniform(ref, 'u_size', [p.quad.w, p.quad.h]);
       cr.uniform(ref, 'u_pivot', p.pivot);
       cr.uniform(ref, 'u_rect', p.rect);
@@ -449,8 +610,10 @@ function createGpu(R, design, opts) {
   }
 
   /* renderer-ul a refuzat ceva de-al nostru: daca e memoria, incercam mai mic; altfel renuntam */
-  G.refused = function (ref, reason) {
-    if (G.failed || !G.owns(ref)) return;
+  G.refused = function (ref, reason, ci) {
+    var po = ownerOf(ref, ci);
+    if (G.failed || !po) return;
+    if (po.text) return G.failText('ref ' + ref + ': ' + reason);
     if (/memory/i.test(String(reason)) && G.level < LEVELS.length - 1) {
       log('gpu: memorie plina la treapta ' + G.level + ' -> incerc mai mic');
       dropRefs(); G.level++; send();
@@ -460,11 +623,12 @@ function createGpu(R, design, opts) {
   function tick() {
     try {
       var now = Date.now(), dt = lastTick ? now - lastTick : TICK_MS; lastTick = now;
-      if (cr.blocked) { G.blocked++; return; }        // socketul e plin -> nu adunam coada; acul prinde din urma
       var sig = getSig();
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
+        if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         var e = R.effective(sig, p.leaf);
+        if (p.text) { tickText(p, e, sig); continue; }
         var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
            sa nu mearga in trepte (tau mic) si nici sa ramana in urma (tau mare) */
@@ -485,21 +649,40 @@ function createGpu(R, design, opts) {
       }
     } catch (e2) { G.fail('tick: ' + (e2 && e2.message || e2)); }
   }
+  function tickText(p, e, sig) {
+    var c = p.cl, hidden = e.visible === false || e._op <= 0, str = hidden ? '' : String(R.applyTokens(sig, e.text || ''));
+    var col = R.colAlpha(e.color || '#ffffff', e._op), ck = col.join(',');
+    if (str !== p.lastStr) {
+      var L = layoutText(p, str);
+      c.uniform(p.ref, 'u_g', L.g, { type: 'vec4' }); c.uniform(p.ref, 'u_d', L.d, { type: 'vec4' }); c.uniform(p.ref, 'u_n', [L.n]);
+      p.lastStr = str; G.sent += 3; p.nsent++;
+    }
+    if (ck !== p.lastCol) { c.uniform(p.ref, 'u_col', [col[0] / 255, col[1] / 255, col[2] / 255, col[3] / 255]); p.lastCol = ck; G.sent++; }
+  }
   G.tick = tick;
 
   /* evenimentele renderer-ului pentru straturile noastre */
-  G.owns = function (ref) { return pieces.some(function (p) { return p.ref === ref || p.srcRef === ref || p.maskRef === ref; }); };
-  G.event = function (ref, state, reason) {
-    if (!G.owns(ref)) return;
-    G.states[ref] = state + (reason ? '(' + reason + ')' : '');
-    if (state === 'error') G.fail('strat ' + ref + ': ' + (reason || 'error'));
+  function ownerOf(ref, ci) { ci = ci || 0; for (var i = 0; i < pieces.length; i++) { var p = pieces[i]; if ((p.ci || 0) === ci && (p.ref === ref || p.srcRef === ref || p.maskRef === ref)) return p; } return null; }
+  G.owns = function (ref, ci) { return !!ownerOf(ref, ci); };
+  /* textul poate cadea singur (ramane pe CPU) fara sa oprim acele */
+  G.failText = function (why) {
+    if (G.failed) return;
+    G.failed = 'text: ' + why; log('GPU TEXT OPRIT -> text pe CPU: ' + why);
+    G.drop();
+    if (opts.onTextFail) opts.onTextFail(why); else if (opts.onFail) opts.onFail(why);
   };
-  G.shownCount = function () { return pieces.filter(function (p) { return /^shown/.test(G.states[p.ref] || ''); }).length; };
+  G.event = function (ref, state, reason, ci) {
+    var p = ownerOf(ref, ci); if (!p) return;
+    G.states[(p.ci || 0) + ':' + ref] = state + (reason ? '(' + reason + ')' : '');
+    if (state === 'error') { if (p.text) G.failText('strat ' + ref + ': ' + (reason || 'error')); else G.fail('strat ' + ref + ': ' + (reason || 'error')); }
+  };
+  G.shownCount = function () { return pieces.filter(function (p) { return /^shown/.test(G.stateOf(p)); }).length; };
+  G.unshown = function () { return pieces.filter(function (p) { return !/^shown/.test(G.stateOf(p)); }); };
 
   function dropRefs() {
-    pieces.forEach(function (p) { try { if (p.ref) cr.drop(p.ref); } catch (e) {} });
+    pieces.forEach(function (p) { try { if (p.ref) clOf(p).drop(p.ref); } catch (e) {} });
     pieces.forEach(function (p) {
-      try { if (p.srcRef) cr.drop(p.srcRef); if (p.maskRef) cr.drop(p.maskRef); } catch (e) {}
+      try { if (p.srcRef) clOf(p).drop(p.srcRef); if (p.maskRef) clOf(p).drop(p.maskRef); } catch (e) {}
       p.ref = p.srcRef = p.maskRef = 0;
     });
   }
@@ -511,4 +694,4 @@ function createGpu(R, design, opts) {
   return G;
 }
 
-module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, candidate: candidate, barCandidate: barCandidate };
+module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate };

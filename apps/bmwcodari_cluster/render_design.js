@@ -945,6 +945,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
