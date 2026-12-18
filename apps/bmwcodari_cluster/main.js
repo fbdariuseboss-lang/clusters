@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.61)');
+DBG('main.js incarcat (v0.4.62)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -217,8 +217,11 @@ function startEngine(ctx){
   /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
   function widgetState(){ return (engine.curDesign && engine.widgetFor===engine.curDesign.id) ? (engine.widgetIdx|0) : 0; }
   function driveIdxNow(){ return (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes : (ext.driveM!=null) ? ext.driveM : (ext.driveFes!=null ? ext.driveFes : 0); }
-  function unitsNow(){ var metric=false; try { metric=(ctx.settings&&ctx.settings.get&&ctx.settings.get('unitati'))==='metric'; } catch(e){}
-    return metric ? { speed:'kmh', temp:ext.uTemp, power:ext.uPower, dist:'km' } : { speed:ext.uSpeed, temp:ext.uTemp, power:ext.uPower, dist:ext.uDist }; }
+  /* fiecare unitate: "auto" = din masina, altfel forțata din setarile aplicatiei */
+  function unitsNow(){
+    function ov(key, allowed, auto){ var v='auto'; try { v=(ctx.settings&&ctx.settings.get&&ctx.settings.get(key))||'auto'; } catch(e){} return allowed.indexOf(v)>=0 ? v : auto; }
+    return { speed:ov('unit_speed',['kmh','mph'],ext.uSpeed), temp:ov('unit_temp',['c','f'],ext.uTemp), power:ov('unit_power',['hp','kw'],ext.uPower), dist:ov('unit_dist',['km','mi'],ext.uDist) };
+  }
   function sSportOn(){ try { return (ctx.settings&&ctx.settings.get&&ctx.settings.get('gear_s_sport'))!=='off'; } catch(e){ return true; } }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
@@ -511,6 +514,7 @@ function startEngine(ctx){
     engine.bcCandidates.forEach(function(c){ diagAdd('BC candidat: '+c); }); engine.gearCandidates.forEach(function(c){ diagAdd('CUTIE candidat: '+c); }); engine.hibCandidates.forEach(function(c){ diagAdd('HIB candidat: '+c); });
   } catch(e){ engine.catInfo='catalog eroare: '+(e&&e.message||e); } }, 20000);
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
+    if(/^unit_(speed|temp|power|dist)$/.test(k)) engine.resetFrame();
     if(k==='widget_next') engine.nextWidget('setari');
     if(k==='widget_auto') applyWidgetAuto();
     if(k==='fps') applyFps();
@@ -666,7 +670,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.61');
+    L.push('bmwcodari loguri '+code+'  v0.4.62');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -718,7 +722,7 @@ function startEngine(ctx){
     if(gpu) gpu.pieces.forEach(function(p){ L.push(' '+p.name+' '+(p.bar?'BARA':(p.text?'TEXT':'imagine'))+' stare='+(gpu.stateOf(p)||'?')+(p.quad?' zona='+p.quad.x+','+p.quad.y+' '+p.quad.w+'x'+p.quad.h:'')+(p.rect?' rect='+p.rect.map(function(v){return Math.round(v);}).join(','):'')+(p.pivot?' pivot='+p.pivot.map(function(v){return Math.round(v);}).join(','):'')+' indreptat='+Math.round((p.off||0)*57.3)+'grd tinta='+(p.tgt==null?'-':fmt(p.tgt,1))+' trimis='+(p.sentAng==null?'-':fmt(p.sentAng,1))+(p.text?' text="'+(p.lastStr==null?'-':p.lastStr)+'" actualizari='+(p.nsent||0):'')); });
     else L.push(' (GPU oprit)');
     /* HIBRID (se scrie in albastru pe ecran): ce vedem despre baterie / range electric; prietenul cu 330e trimite aceste linii */
-    L.push('UNITATI din headunit: temp='+ext.uTemp+' viteza='+ext.uSpeed+' dist='+ext.uDist+' putere='+ext.uPower+' | brut: '+(ext.unitsRaw||'(nu a venit)'));
+    var un=unitsNow(); L.push('UNITATI folosite: temp='+un.temp+' viteza='+un.speed+' dist='+un.dist+' putere='+un.power+' | din masina: '+ext.uTemp+'/'+ext.uSpeed+'/'+ext.uDist+'/'+ext.uPower+' | brut: '+(ext.unitsRaw||'(nu a venit)'));
     L.push('=== HIBRID: baterie si range electric (trimite-mi aceste linii albastre)');
     try { L.push('HIB semnale: baterie%='+(sig?fmt(sig.procent_baterie,0):'-')+' kW_baterie='+(sig?fmt(sig.kw_baterie,0):'-')+' (0 = nu se citeste inca) | range='+(ext.rangeKm==null?'-':ext.rangeKm)+'km'); } catch(e){}
     L.push('HIB KombiIF.statusRangeTankStatus brut: '+(ext.rawRange||'(nu a venit)'));
