@@ -110,13 +110,21 @@ module.exports = function (CanvasMod) {
   }
 
   /* ---- effective: aplica conditii + bindings ---- */
+  /* CALIBRARE PE PUNCTE: b.pts = [[valoare_semnal, valoare_iesire], ...] (ex. [[0,-120],[200,95],[260,120]]): linie franta intre puncte,
+     ca acul sa arate exact unde vrei la fiecare valoare (cifre neliniare pe cadran). Fara pts -> liniar inMin..inMax -> outMin..outMax. */
+  function ptsMap(pts, x, clamp){
+    var p=pts.filter(function(q){ return q&&isFinite(q[0])&&isFinite(q[1]); }).sort(function(a,b){ return a[0]-b[0]; }), n=p.length;
+    if(n===0) return 0; if(n===1) return p[0][1];
+    var i=1; if(x<=p[0][0]){ if(clamp) return p[0][1]; i=1; } else if(x>=p[n-1][0]){ if(clamp) return p[n-1][1]; i=n-1; } else { while(i<n-1 && x>p[i][0]) i++; }
+    var a=p[i-1], b=p[i], s=(b[0]-a[0])||1; return a[1]+(x-a[0])/s*(b[1]-a[1]);
+  }
   function effective(sig,layer){
     var e={}; for(var k in layer) e[k]=layer[k];
     if(layer._wh) e.visible=false;                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){ if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
     (layer.bindings||[]).forEach(function(b){ var span=(b.inMax-b.inMin)||1; var t=(signalBase(sig,b.signal)-b.inMin)/span; if(b.clamp)t=clamp01(t);
-      var o=b.outMin+t*(b.outMax-b.outMin);
+      var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);
       if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
     e._op=clamp01(op); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
@@ -965,6 +973,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.59)');
+DBG('main.js incarcat (v0.4.60)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -188,7 +188,7 @@ function startEngine(ctx){
   var ext = { ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1 };
   var extra = {
     'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
-    'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
+    'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ try { ext.rawRange=JSON.stringify(v).slice(0,420); } catch(e){} if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
     'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){
       if(!v) return; var idx=driveIdxOf(v.actualValueModeDrivingExperience); if(idx==null) return;
       ext.driveFes=idx; if(idx!==0) ext.fesWorks=true;   // FES chiar raporteaza (nu e masina M blocata pe Comfort)
@@ -204,6 +204,7 @@ function startEngine(ctx){
   function numSet(key, def){ try { var v=parseFloat(ctx.settings&&ctx.settings.get&&ctx.settings.get(key)); return (isFinite(v)&&v>0)?v:def; } catch(e){ return def; } }
   /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
   function widgetState(){ return (engine.curDesign && engine.widgetFor===engine.curDesign.id) ? (engine.widgetIdx|0) : 0; }
+  function driveIdxNow(){ return (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes : (ext.driveM!=null) ? ext.driveM : (ext.driveFes!=null ? ext.driveFes : 0); }
   function sSportOn(){ try { return (ctx.settings&&ctx.settings.get&&ctx.settings.get('gear_s_sport'))!=='off'; } catch(e){ return true; } }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
@@ -473,7 +474,7 @@ function startEngine(ctx){
   applyWidgetAuto();
   /* butonul BC de pe maneta: cautam in catalogul SOME/IP al unitatii semnale cu nume de buton si le scriem in raport,
      ca sa-l putem lega (engine.onBcButton). Nimic nu se citeste de acolo in afara de nume. */
-  engine.bcCandidates=[]; engine.gearCandidates=[]; engine.catInfo='';
+  engine.bcCandidates=[]; engine.gearCandidates=[]; engine.hibCandidates=[]; engine.catInfo='';
   setTimeout(function(){ try {
     var f=null; ['/etc/oap/someip/someip-interfaces.json'].forEach(function(x){ if(!f && fs.existsSync(x)) f=x; });
     if(!f){ engine.catInfo='catalog SOME/IP negasit'; return; }
@@ -481,17 +482,19 @@ function startEngine(ctx){
     var reBC=/steer|lenkrad|wheel|\bmfl\b|multifunc|stalk|indicator|blink|hebel|lever|bordcomp|\bobc\b|\bbc[A-Z_]|trip|kombi|cluster|scroll|taste|button|paddle/i,
         reG=/gearbox|getriebe|transmission|gearshift|shiftprog|sportprog|manualmode|manuell|tipptronic|tiptronic|driveprog|gearselect|gearlever|wahlhebel|schalt|gearprogram|gearmode/i,
         noise=/DtcEnum|ErrorMemory|Roof|Window|Seat|Mirror|Harman|harman|datatypes\.com\./;
+    var reH=/hybrid|hybrid|\bhv[A-Z_ ]|hvbatt|batt|stateofcharge|\bsoc\b|chargelevel|chargestate|charging|ladezustand|ladung|ladestand|elektr|electric|\bev[A-Z_]|ereichweite|reichweite|rangeelec|phev|akku|traction|ecopro|ebox|kwh/i, seenH={};
     var seenB={}, seenG={}, top=Object.keys(cat);
     engine.catInfo='catalog: chei de sus='+top.slice(0,8).join(',')+' ('+top.length+')';
     (function walkc(o,path,d){ if(!o||typeof o!=='object'||d>6) return;
       Object.keys(o).forEach(function(k){ var p2=path?path+'.'+k:k, short=p2.split('.').slice(-3).join('.');
         if(!noise.test(p2)){
+          if(reH.test(k) && !seenH[short] && engine.hibCandidates.length<45){ seenH[short]=1; engine.hibCandidates.push(p2.length>105?'..'+p2.slice(-103):p2); }
           if(reG.test(k) && !seenG[short] && engine.gearCandidates.length<40){ seenG[short]=1; engine.gearCandidates.push(p2.length>105?'..'+p2.slice(-103):p2); }
           else if(reBC.test(k) && !seenB[short] && engine.bcCandidates.length<40){ seenB[short]=1; engine.bcCandidates.push(p2.length>105?'..'+p2.slice(-103):p2); }
         }
         if(o[k] && typeof o[k]==='object') walkc(o[k],p2,d+1); }); })(cat,'',0);
     DBG('catalog SOME/IP: '+engine.bcCandidates.length+' BC / '+engine.gearCandidates.length+' cutie');
-    engine.bcCandidates.forEach(function(c){ diagAdd('BC candidat: '+c); }); engine.gearCandidates.forEach(function(c){ diagAdd('CUTIE candidat: '+c); });
+    engine.bcCandidates.forEach(function(c){ diagAdd('BC candidat: '+c); }); engine.gearCandidates.forEach(function(c){ diagAdd('CUTIE candidat: '+c); }); engine.hibCandidates.forEach(function(c){ diagAdd('HIB candidat: '+c); });
   } catch(e){ engine.catInfo='catalog eroare: '+(e&&e.message||e); } }, 20000);
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
     if(k==='widget_next') engine.nextWidget('setari');
@@ -649,7 +652,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.59');
+    L.push('bmwcodari loguri '+code+'  v0.4.60');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -700,6 +703,13 @@ function startEngine(ctx){
     L.push('=== ACE / PIESE GPU (unghi tinta, unghi trimis, cadru)');
     if(gpu) gpu.pieces.forEach(function(p){ L.push(' '+p.name+' '+(p.bar?'BARA':(p.text?'TEXT':'imagine'))+' stare='+(gpu.stateOf(p)||'?')+(p.quad?' zona='+p.quad.x+','+p.quad.y+' '+p.quad.w+'x'+p.quad.h:'')+(p.rect?' rect='+p.rect.map(function(v){return Math.round(v);}).join(','):'')+(p.pivot?' pivot='+p.pivot.map(function(v){return Math.round(v);}).join(','):'')+' indreptat='+Math.round((p.off||0)*57.3)+'grd tinta='+(p.tgt==null?'-':fmt(p.tgt,1))+' trimis='+(p.sentAng==null?'-':fmt(p.sentAng,1))+(p.text?' text="'+(p.lastStr==null?'-':p.lastStr)+'" actualizari='+(p.nsent||0):'')); });
     else L.push(' (GPU oprit)');
+    /* HIBRID (se scrie in albastru pe ecran): ce vedem despre baterie / range electric; prietenul cu 330e trimite aceste linii */
+    L.push('=== HIBRID: baterie si range electric (trimite-mi aceste linii albastre)');
+    try { L.push('HIB semnale: baterie%='+(sig?fmt(sig.procent_baterie,0):'-')+' kW_baterie='+(sig?fmt(sig.kw_baterie,0):'-')+' (0 = nu se citeste inca) | range='+(ext.rangeKm==null?'-':ext.rangeKm)+'km'); } catch(e){}
+    L.push('HIB KombiIF.statusRangeTankStatus brut: '+(ext.rawRange||'(nu a venit)'));
+    L.push('HIB mod condus: idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
+    L.push('HIB candidati din catalog: '+(engine.hibCandidates||[]).length+(engine.catInfo&&!(engine.hibCandidates||[]).length?' ('+engine.catInfo+')':''));
+    (engine.hibCandidates||[]).forEach(function(c){ L.push('HIB? '+c); });
     L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm'].map(function(k){ return k+'='+get(k); }).join(' '));
     try { L.push('proces: uptime='+Math.round(process.uptime())+'s cpu_user='+Math.round(process.cpuUsage().user/1000)+'ms cpu_sys='+Math.round(process.cpuUsage().system/1000)+'ms'); } catch(e){}
     L.push('=== ULTIMELE EVENIMENTE (jurnal intern)');
@@ -900,8 +910,8 @@ function drawLogs(c, engine){
     var yy=ry+10, lh=23, top=yy;
     c.fillRect(20, top, 1560, PER*lh+10, [12,12,14,255]); c.strokeRoundRect(20,top,1560,PER*lh+10,2,1,LINE);
     for(var i=0;i<PER;i++){ var s=lines[pg*PER+i]; if(s==null) break;
-      var hdr=/^(>>>|===)/.test(s);
-      c.text(s, 32, top+19+i*lh, 20, (pg===0&&i===0)?RED:(hdr?[255,200,90,255]:INK), {font:'label',literal:true}); }
+      var hdr=/^(>>>|===)/.test(s), hib=/^(=== HIBRID|HIB )/.test(s);
+      c.text(s, 32, top+19+i*lh, 20, (pg===0&&i===0)?RED:(hib?[110,190,255,255]:(hdr?[255,200,90,255]:INK)), {font:'label',literal:true}); }
   }
 }
 

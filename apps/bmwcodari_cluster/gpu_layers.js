@@ -429,7 +429,8 @@ function createGpu(R, design, opts) {
     (n.bindings || []).forEach(function (b) {
       if (b.prop !== 'rotation') return;
       if (!b.clamp) full = true;
-      lo += Math.min(b.outMin, b.outMax); hi += Math.max(b.outMin, b.outMax);
+      if (b.pts && b.pts.length >= 2) { var po = b.pts.map(function (q) { return q[1]; }); lo += Math.min.apply(null, po); hi += Math.max.apply(null, po); }
+      else { lo += Math.min(b.outMin, b.outMax); hi += Math.max(b.outMin, b.outMax); }
     });
     if (full || hi - lo >= 360) { lo = 0; hi = 360; }
     var rx = p.rect[0], ry = p.rect[1], rw = p.rect[2], rh = p.rect[3];
