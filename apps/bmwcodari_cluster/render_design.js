@@ -471,7 +471,7 @@ module.exports = function (CanvasMod) {
   function widgetGroups(design){ var ws=[]; (function f(nodes){ (nodes||[]).forEach(function(n){ if(n.kind==='group'){ if(n.widget) ws.push(n); else f(n.children); } }); })(design.root||[]);
     return ws.map(function(g,i){ return {g:g,i:i}; }).sort(function(a,b){ return ((a.g.widgetOrd||1e9)-(b.g.widgetOrd||1e9))||(a.i-b.i); }).map(function(x){ return x.g; }); }
   function applyWidgets(design, idx){
-    var ws=widgetGroups(design), act=ws.length?(((idx|0)%ws.length)+ws.length)%ws.length:-1;
+    var ws=widgetGroups(design), act=ws.length?((((idx|0)%(ws.length+1))+ws.length+1)%(ws.length+1))-1:-1;   // idx 0 = FARA widget (toate ascunse), 1..n = widgetul k
     walk(design.root||[], function(n){ if(n._wd) wdef(n,'_wd',false); if(n._wh) wdef(n,'_wh',false); });
     ws.forEach(function(g,i){ var hid=(i!==act); wdef(g,'_wd',true); walk(g.children||[], function(n){ wdef(n,'_wd',true); wdef(n,'_wh',hid); }); });
     wdef(design,'_wCount',ws.length); wdef(design,'_wAct',act);

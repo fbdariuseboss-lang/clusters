@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.56)');
+DBG('main.js incarcat (v0.4.57)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -132,7 +132,7 @@ function startEngine(ctx){
       job={ b:b, cv:new CanvasMod.Canvas(W,H), st:{ staticCache:true, freeStatic:true } };
     }
     try {
-      if(!thumbR.prepareIncremental(job.cv, job.b, THUMB_SIG, job.st, 60)) return;
+      if(!thumbR.prepareIncremental(job.cv, job.b, Object.assign({}, THUMB_SIG, { widget:(job.b===engine.curDesign?widgetState():0) }), job.st, 60)) return;
       var out=new Uint8Array(TW*TH*4), s=job.cv.d, f=W/TW;
       for(var y=0;y<TH;y++) for(var x=0;x<TW;x++){ var o=(y*TW+x)*4, i0=((y*f)*W+x*f)*4, i1=i0+2*4, i2=i0+2*W*4, i3=i2+2*4;
         for(var k=0;k<3;k++) out[o+k]=(s[i0+k]+s[i1+k]+s[i2+k]+s[i3+k])>>2; out[o+3]=255; }
@@ -202,6 +202,8 @@ function startEngine(ctx){
   function tzOffsetH(){ var h=parseFloat((ctx.settings&&ctx.settings.get&&ctx.settings.get('fus_orar'))); return isFinite(h)?h:2; }
   // citeste o setare numerica (rezervor / HP / NM). Daca lipseste sau e invalida -> default.
   function numSet(key, def){ try { var v=parseFloat(ctx.settings&&ctx.settings.get&&ctx.settings.get(key)); return (isFinite(v)&&v>0)?v:def; } catch(e){ return def; } }
+  /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
+  function widgetState(){ return (engine.curDesign && engine.widgetFor===engine.curDesign.id) ? (engine.widgetIdx|0) : 0; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
@@ -226,7 +228,7 @@ function startEngine(ctx){
       viteza: d.speed||0, turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
-      widget: engine.widgetIdx|0, combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
+      widget: widgetState(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
       putere: kw, putere_max: hpMax/1.34102, cuplu: torque, cuplu_max: nmMax,
       km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
@@ -450,9 +452,10 @@ function startEngine(ctx){
      (engine.widgetIdx) -> motorul ascunde grupul vechi si il arata pe cel nou; ce e ascuns nu se randeaza. */
   engine.widgetCount = function(){ try { return engine.curDesign ? R.widgetInfo(engine.curDesign).length : 0; } catch(e){ return 0; } };
   engine.nextWidget = function(why){
-    var n=engine.widgetCount(); if(n<2) return false;
-    engine.widgetIdx=(engine.widgetIdx+1)%n; engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
-    DBG('widget -> '+(engine.widgetIdx+1)+'/'+n+' ('+(why||'?')+')'); return true;
+    var cid=engine.curDesign&&engine.curDesign.id; if(engine.widgetFor!==cid){ engine.widgetFor=cid; engine.widgetIdx=0; }
+    var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
+    engine.widgetIdx=(engine.widgetIdx+1)%(n+1);   // 0 = fara widget, apoi 1..n, apoi iar fara engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
+    DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')'); return true;
   };
   var wTimer=null;
   function applyWidgetAuto(){
@@ -627,7 +630,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.56');
+    L.push('bmwcodari loguri '+code+'  v0.4.57');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -656,7 +659,7 @@ function startEngine(ctx){
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
-      L.push('widgeturi: '+engine.widgetCount()+' grupuri, activ='+((engine.widgetIdx|0)+1)+', apasari='+(engine.widgetPresses||0)+(engine.curDesign&&engine.widgetCount()?' ['+R.widgetInfo(engine.curDesign).join(' | ')+']':'')+' | BC candidati: '+(engine.bcCandidates||[]).length);
+      L.push('widgeturi: '+engine.widgetCount()+' grupuri, stare='+(engine.widgetIdx?engine.widgetIdx+'/'+engine.widgetCount():'fara widget')+', apasari='+(engine.widgetPresses||0)+(engine.curDesign&&engine.widgetCount()?' ['+R.widgetInfo(engine.curDesign).join(' | ')+']':'')+' | BC candidati: '+(engine.bcCandidates||[]).length);
       (engine.bcCandidates||[]).slice(0,12).forEach(function(c){ L.push('  BC? '+c); });
       L.push('GEAR campuri: gb='+gbRaw.gb+' | pt='+gbRaw.pt+' | S/M gasit='+(gbProg?gbProg+' ('+gbProgFrom+')':'nimic'));
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
