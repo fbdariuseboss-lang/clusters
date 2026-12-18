@@ -112,6 +112,7 @@ module.exports = function (CanvasMod) {
   /* ---- effective: aplica conditii + bindings ---- */
   function effective(sig,layer){
     var e={}; for(var k in layer) e[k]=layer[k];
+    if(layer._wh) e.visible=false;                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){ if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
     (layer.bindings||[]).forEach(function(b){ var span=(b.inMax-b.inMin)||1; var t=(signalBase(sig,b.signal)-b.inMin)/span; if(b.clamp)t=clamp01(t);
@@ -464,12 +465,26 @@ module.exports = function (CanvasMod) {
   function annotate(design){
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); });
   }
+  /* ---- WIDGETURI: grupuri bifate "ESTE WIDGET" (n.widget, n.widgetOrd = ordinea bifarii). Doar unul e vizibil;
+     restul NU se randeaza (effective -> visible=false). Steagurile sunt ne-enumerabile ca sa nu ajunga in designs.json. ---- */
+  function wdef(n,k,v){ try { Object.defineProperty(n,k,{value:v,writable:true,configurable:true,enumerable:false}); } catch(e){ n[k]=v; } }
+  function widgetGroups(design){ var ws=[]; (function f(nodes){ (nodes||[]).forEach(function(n){ if(n.kind==='group'){ if(n.widget) ws.push(n); else f(n.children); } }); })(design.root||[]);
+    return ws.map(function(g,i){ return {g:g,i:i}; }).sort(function(a,b){ return ((a.g.widgetOrd||1e9)-(b.g.widgetOrd||1e9))||(a.i-b.i); }).map(function(x){ return x.g; }); }
+  function applyWidgets(design, idx){
+    var ws=widgetGroups(design), act=ws.length?(((idx|0)%ws.length)+ws.length)%ws.length:-1;
+    walk(design.root||[], function(n){ if(n._wd) wdef(n,'_wd',false); if(n._wh) wdef(n,'_wh',false); });
+    ws.forEach(function(g,i){ var hid=(i!==act); wdef(g,'_wd',true); walk(g.children||[], function(n){ wdef(n,'_wd',true); wdef(n,'_wh',hid); }); });
+    wdef(design,'_wCount',ws.length); wdef(design,'_wAct',act);
+    return ws.length;
+  }
+  function widgetInfo(design){ var ws=widgetGroups(design); return ws.map(function(g){ return g.name||g.id||'?'; }); }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
 
   /* un layer e DINAMIC daca se poate schimba de la un cadru la altul (bindings/conditii,
      text cu token %...%, sau harta). Orice altceva e STATIC (fundal, etichete fixe, ace fixe). */
   function nodeDynamic(n){
     if(!n || n.visible===false) return false;
+    if(n._wd) return true;                                // stratele din widgeturi nu se coc in fundal (apar/dispar)
     if(n.bindings && n.bindings.length) return true;
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
@@ -704,6 +719,7 @@ module.exports = function (CanvasMod) {
      primul cadru. Se apeleaza repetat pana returneaza true; intre apeluri bucla respira.
      Dupa ce e gata, renderIncremental merge normal (ieftin). Folosita doar cand st.staticCache. */
   function prepareIncremental(cv, design, sig, st, budgetMs){
+    applyWidgets(design, sig&&sig.widget);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -780,6 +796,7 @@ module.exports = function (CanvasMod) {
     return { x0:sp[0]-s.te-2, y0:y0, x1:sp[1]+s.te+2, y1:y1 };
   }
   function renderIncremental(cv, design, sig, st){
+    applyWidgets(design, sig&&sig.widget);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -870,6 +887,7 @@ module.exports = function (CanvasMod) {
   }
 
   function render(cv, design, sig, opts){
+    applyWidgets(design, sig&&sig.widget);
     var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
     if(!design._annot){ walk(design.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); design._annot=true; }
@@ -946,6 +964,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
