@@ -118,9 +118,24 @@ module.exports = function (CanvasMod) {
     var i=1; if(x<=p[0][0]){ if(clamp) return p[0][1]; i=1; } else if(x>=p[n-1][0]){ if(clamp) return p[n-1][1]; i=n-1; } else { while(i<n-1 && x>p[i][0]) i++; }
     var a=p[i-1], b=p[i], s=(b[0]-a[0])||1; return a[1]+(x-a[0])/s*(b[1]-a[1]);
   }
+  /* UNITATE MASURA pe text (n.unitSrc: c/f/kmh/mph/hp/kw/km/mi): numerele SCRISE in text sunt in unitatea aleasa si se schimba automat
+     in unitatea bordului (din headunit). Ex: text "100" cu unitSrc=c, bord pe Fahrenheit -> "212". OFF (gol) = nu se schimba nimic. */
+  var UKIND={c:'temp',f:'temp',kmh:'speed',mph:'speed',kw:'power',hp:'power',km:'dist',mi:'dist'}, UDEF={temp:'c',speed:'kmh',power:'hp',dist:'km'};
+  function uToBase(u,v){ return u==='f'?(v-32)*5/9 : u==='mph'?v/0.621371 : u==='hp'?v/1.35962 : u==='mi'?v/0.621371 : v; }
+  function uFromBase(u,v){ return u==='f'?v*9/5+32 : u==='mph'?v*0.621371 : u==='hp'?v*1.35962 : u==='mi'?v*0.621371 : v; }
+  function convLiterals(sig,text,src){
+    var kind=UKIND[src]; if(!kind) return text;
+    var dst=((sig&&sig.units)||{})[kind]||UDEF[kind]; if(dst===src) return text;
+    return String(text).replace(/(%[^%]+%)|((?:^|[\s(])-)?(\d+(?:\.\d+)?)/g,function(m,tok,sg,num){
+      if(tok) return tok;
+      var neg=!!sg, pre=neg?sg.slice(0,-1):'', v=parseFloat(num)*(neg?-1:1), r=uFromBase(dst,uToBase(src,v));
+      return pre+((num.indexOf('.')>=0)?String(Math.round(r*10)/10):String(Math.round(r)));
+    });
+  }
   function effective(sig,layer){
     var e={}; for(var k in layer) e[k]=layer[k];
-    if(layer._wh) e.visible=false;                       // grup WIDGET inactiv: nu se randeaza deloc
+    if(layer._wh) e.visible=false;
+    if(e.unitSrc && e.text) e.text=convLiterals(sig,e.text,e.unitSrc);                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){ if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
     (layer.bindings||[]).forEach(function(b){ var span=(b.inMax-b.inMin)||1; var t=(signalBase(sig,b.signal)-b.inMin)/span; if(b.clamp)t=clamp01(t);
@@ -492,7 +507,8 @@ module.exports = function (CanvasMod) {
      text cu token %...%, sau harta). Orice altceva e STATIC (fundal, etichete fixe, ace fixe). */
   function nodeDynamic(n){
     if(!n || n.visible===false) return false;
-    if(n._wd) return true;                                // stratele din widgeturi nu se coc in fundal (apar/dispar)
+    if(n._wd) return true;
+    if(n.type==='text' && n.unitSrc) return true;      // textul se schimba cu unitatea bordului                                // stratele din widgeturi nu se coc in fundal (apar/dispar)
     if(n.bindings && n.bindings.length) return true;
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);

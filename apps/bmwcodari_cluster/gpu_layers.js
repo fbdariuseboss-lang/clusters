@@ -84,7 +84,7 @@ function textSpec(tpl) {      // { chars, max } sau null
 }
 /* strat de text care poate merge pe GPU: o linie, culoare/opacitate/text schimbate doar prin conditii */
 function textCandidate(n) {
-  if (!n || n.type !== 'text' || n.visible === false || n.clip || !/%[^%]+%/.test(n.text || '') || /\n/.test(n.text || '')) return null;
+  if (!n || n.type !== 'text' || n.unitSrc || n.visible === false || n.clip || !/%[^%]+%/.test(n.text || '') || /\n/.test(n.text || '')) return null;
   var b = n.bindings || [], i;
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return null;
   var c = n.conditions || [], spec = textSpec(n.text), all = (n.text || '');
