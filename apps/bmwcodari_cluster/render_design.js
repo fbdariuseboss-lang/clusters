@@ -55,7 +55,9 @@ module.exports = function (CanvasMod) {
     '%outside_temp_unit%':'%temperatura_afara%','%fuel%':'%combustibil%','%gear%':'%treapta%','%gear_mode%':'%treapta_manual%',
     '%gear_number%':'%treapta_cutie%','%power%':'%putere%','%range%':'%km%','%driving_mode%':'%mod_condus%','%clock%':'%ora%',
     '%unit_speed%':'%u_viteza%','%unit_temp%':'%u_temp%','%unit_power%':'%u_putere%','%unit_dist%':'%u_dist%',
-    '%torque%':'%cuplu%','%torque_max%':'%cuplu_max%','%power_max%':'%putere_max%' };
+    '%torque%':'%cuplu%','%torque_max%':'%cuplu_max%','%power_max%':'%putere_max%',
+    '%max_power%':'%putere_max%','%max_torque%':'%cuplu_max%',
+    '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%' };
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
     t=CANON[t]||t;
@@ -91,6 +93,18 @@ module.exports = function (CanvasMod) {
   }
   var TOKENS = ['%speed%','%rpm%','%coolant_temp%','%outside_temp%','%outside_temp_unit%','%fuel%','%gear%','%gear_mode%','%gear_number%','%power%','%power_max%','%torque%','%torque_max%','%range%','%driving_mode%','%clock%','%unit_speed%','%unit_temp%','%unit_power%','%unit_dist%',
     '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%cuplu%','%cuplu_max%','%putere%','%putere_max%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
+  TOKENS.push('%max_power%','%max_torque%','%battery_percent%','%battery_kw%','%consumption%','%consumption_type%','%consumption_avg%','%street_name%');
+  /* Semnal min/max la animatii: numar SAU placeholder in unitati de baza, ex. "%power_max%" (kW), "%torque_max%" (Nm), cu optional *0.8 sau /2 */
+  var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km'};
+  function bval(sig,v){
+    if(typeof v==='number') return v; if(v==null) return 0;
+    var m=/^\s*(%\w+%)\s*(?:([*\/])\s*(-?[\d.]+))?\s*$/.exec(String(v));
+    if(!m) return num(v,0);
+    var nm=BNAME[CANON[m[1]]||m[1]]; if(!nm) return 0;
+    var x=signalBase(sig,nm), k=m[3]!=null?parseFloat(m[3]):null;
+    if(k!=null && isFinite(k)) x = m[2]==='*' ? x*k : (k? x/k : x);
+    return x;
+  }
   function applyTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
 
   /* ---- conditii ---- */
@@ -138,7 +152,7 @@ module.exports = function (CanvasMod) {
     if(e.unitSrc && e.text) e.text=convLiterals(sig,e.text,e.unitSrc);                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){ if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
-    (layer.bindings||[]).forEach(function(b){ var span=(b.inMax-b.inMin)||1; var t=(signalBase(sig,b.signal)-b.inMin)/span; if(b.clamp)t=clamp01(t);
+    (layer.bindings||[]).forEach(function(b){ var i0=bval(sig,b.inMin), i1=bval(sig,b.inMax); var span=(i1-i0)||1; var t=(signalBase(sig,b.signal)-i0)/span; if(b.clamp)t=clamp01(t);
       var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);
       if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
@@ -989,6 +1003,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
