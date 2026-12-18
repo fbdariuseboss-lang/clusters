@@ -98,7 +98,7 @@ function textCandidate(n) {
   return spec;
 }
 
-var TICK_MS = 16, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
+var TICK_MS = 22, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
   '#ifdef GL_FRAGMENT_PRECISION_HIGH',
@@ -620,7 +620,9 @@ function createGpu(R, design, opts) {
     } else G.fail('ref ' + ref + ': ' + reason);
   };
 
+  G.tickUs = 0; G.ticks = 0;
   function tick() {
+    var h0 = process.hrtime();
     try {
       var now = Date.now(), dt = lastTick ? now - lastTick : TICK_MS; lastTick = now;
       var sig = getSig();
@@ -648,6 +650,7 @@ function createGpu(R, design, opts) {
         }
       }
     } catch (e2) { G.fail('tick: ' + (e2 && e2.message || e2)); }
+    var h1 = process.hrtime(h0); G.tickUs += h1[0] * 1e6 + h1[1] / 1e3; G.ticks++;
   }
   function tickText(p, e, sig) {
     var c = p.cl, hidden = e.visible === false || e._op <= 0, str = hidden ? '' : String(R.applyTokens(sig, e.text || ''));

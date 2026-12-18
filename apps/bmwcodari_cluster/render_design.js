@@ -31,7 +31,7 @@ module.exports = function (CanvasMod) {
   /* ---- conversii unitati ---- */
   function cSpeed(v,u){ return u==='mph'? v*0.621371 : v; }
   function cTemp(v,u){ return u==='f'? v*9/5+32 : v; }
-  function cPower(v,u){ return u==='hp'? v*1.34102 : v; }
+  function cPower(v,u){ return u==='hp'? v*1.35962 : v; }
   function cDist(v,u){ return u==='mi'? v*0.621371 : v; }
   function uLbl(kind,u){ return ({speed:{kmh:'km/h',mph:'mph'},temp:{c:'°C',f:'°F'},power:{kw:'kW',hp:'CP'},dist:{km:'km',mi:'mi'}}[kind]||{})[u]||''; }
   function clamp01(x){ return x<0?0:(x>1?1:x); }
@@ -99,7 +99,7 @@ module.exports = function (CanvasMod) {
     if(!c.unit) return v;
     if(k==='temp') return c.unit==='f'? (v-32)*5/9 : v;
     if(k==='speed') return c.unit==='mph'? v/0.621371 : v;
-    if(k==='power') return c.unit==='hp'? v/1.34102 : v;
+    if(k==='power') return c.unit==='hp'? v/1.35962 : v;
     if(k==='dist') return c.unit==='mi'? v/0.621371 : v;
     return v;
   }
@@ -443,7 +443,7 @@ module.exports = function (CanvasMod) {
       // nu e harta live -> placeholder "Loading waze ..." (ca in configurator), NU cutie neagra
       drawMapPlaceholder(cv,ox,oy,w,h,e,op);
     }
-    cv.strokeRoundRect(ox,oy,w,h,e.radius||12,2, colAlpha(e.color||'#2cc6ff', op*0.55));
+    if(!(sig && sig._mapLive)) cv.strokeRoundRect(ox,oy,w,h,e.radius||12,2, colAlpha(e.color||'#2cc6ff', op*0.55));   // conturul albastru doar la placeholder; harta live nu are contur
     // numele strazii (din nav BMW) peste harta, daca e disponibil
     var nm=sig.nume_strada||''; if(nm){
       cv.roundRect(ox+10,oy+h-40,Math.min(w-20, nm.length*12+24),30, [8,12,18,Math.round(op*200)]);
@@ -948,6 +948,7 @@ module.exports = function (CanvasMod) {
 
   /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
   function mapRect(design, sig){
+    applyWidgets(design, sig&&sig.widget);      // harta dintr-un widget ascuns nu se gazduieste
     var found=null;
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){
       if(found||n.type!=='map'||n.visible===false) return;
