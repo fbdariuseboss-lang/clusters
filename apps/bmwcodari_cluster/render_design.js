@@ -419,33 +419,41 @@ module.exports = function (CanvasMod) {
     return { c1:rgba(e.color||'#1e6bff'), c2:rgba(e.color2||e.color||'#59c8ff'), ct:rgba(e.tipColor||'#ffffff'),
       ab:clamp01(n(e.fillBottom,0.6)), at:clamp01(n(e.fillTop,0.95)), glow:Math.max(0,n(e.glow,40)),
       ts:Math.max(0,n(e.tipSize,6)), te:Math.max(0,n(e.tipExt,0)), tdx:n(e.tipDx,0),
-      sha:clamp01(n(e.shadowAlpha,0)), shb:Math.max(1,n(e.shadowBlur,12)), shx:n(e.shadowX,0), shy:n(e.shadowY,6), shc:rgba(e.shadowColor||'#000000') };
+      sha:clamp01(n(e.shadowAlpha,0)), shb:Math.max(1,n(e.shadowBlur,12)), shx:n(e.shadowX,0), shy:n(e.shadowY,6), shc:rgba(e.shadowColor||'#000000'),
+      tow:Math.max(0,n(e.tipOutlineW,0)), toc:rgba(e.tipOutlineColor||'#000000'),
+      tsa:clamp01(n(e.tipShadowAlpha,0)), tsb:Math.max(1,n(e.tipShadowBlur,6)), tsx:n(e.tipShadowX,0), tsy:n(e.tipShadowY,3), tsc:rgba(e.tipShadowColor||'#000000') };
   }
   /* cat iese desenul barei in afara benzii (linia deplasata/extinsa + umbra) */
-  function mbarPad(st){ var px=Math.abs(st.tdx)+st.te, py=0;
-    if(st.sha>0){ px=Math.max(px, Math.ceil(st.shb+Math.abs(st.shx))+2); py=Math.ceil(st.shb+Math.abs(st.shy))+2; }
+  function mbarPad(st){ var px=Math.abs(st.tdx)+st.te+st.tow, py=st.tow;
+    if(st.sha>0){ px=Math.max(px, Math.ceil(st.shb+Math.abs(st.shx))+2); py=Math.max(py, Math.ceil(st.shb+Math.abs(st.shy))+2); }
+    if(st.tsa>0){ px=Math.max(px, Math.abs(st.tdx)+st.te+st.tow+Math.ceil(st.tsb+Math.abs(st.tsx))+2); py=Math.max(py, Math.ceil(st.tsb+Math.abs(st.tsy)+st.tow)+2); }
     return {x:px, y:py}; }
   function drawMbar(cv,sig,e,op){
     var g=mbarGeom(e), st=mbarStyle(e), tip=Math.round(mbarTip(sig,e,g));   // px intreg = exact cheia din leafKey
     var d=cv.d, W=cv.w, cx0=cv._cx0||0, cy0=cv._cy0||0, cx1=(cv._cx1==null?cv.w:cv._cx1), cy1=(cv._cy1==null?cv.h:cv._cy1);
     var span=(g.bot-g.top)||1, c1=st.c1, c2=st.c2, ct=st.ct, sha=st.sha, shb=st.shb, shc=st.shc, tdx=st.tdx, te=st.te;
+    var tow=st.tow, toc=st.toc, tsa=st.tsa, tsb=st.tsb, tsc=st.tsc;
     function put(x,y,r,gg,b,a){ var i=(y*W+x)*4, ia=1-a;
       d[i]=(r*a+d[i]*ia)|0; d[i+1]=(gg*a+d[i+1]*ia)|0; d[i+2]=(b*a+d[i+2]*ia)|0; var na=a*255+d[i+3]*ia; d[i+3]=na>255?255:na; }
-    var half=st.ts/2, pad=mbarPad(st);
+    var half=st.ts/2, pad=mbarPad(st), hasLine=st.ts>0;
     var py0=Math.max(cy0, Math.floor(Math.min(tip-half, Math.max(g.top,tip))-1)-pad.y), py1=Math.min(cy1, Math.ceil(Math.max(g.bot, tip+half)+1)+pad.y);
     for(var py=py0;py<py1;py++){
       var yc=py+0.5;
       var vc=clamp01(Math.min(yc+0.5,g.bot)-Math.max(yc-0.5,tip,g.top));
-      var lc=st.ts>0 ? clamp01(Math.min(yc+0.5,tip+half)-Math.max(yc-0.5,tip-half)) : 0;
-      var vcs=0, lo2=0, hi2=0;
+      var lc=hasLine ? clamp01(Math.min(yc+0.5,tip+half)-Math.max(yc-0.5,tip-half)) : 0;
+      var lco=(hasLine && tow>0) ? clamp01(Math.min(yc+0.5,tip+half+tow)-Math.max(yc-0.5,tip-half-tow)) : 0;
+      var vcs=0, lo2=0, hi2=0, vct=0, lo3=0, hi3=0;
       if(sha>0){ var ys=yc-st.shy; vcs=clamp01((g.bot-ys)/shb+0.5)*clamp01((ys-Math.max(tip,g.top))/shb+0.5);
         if(vcs>0){ var xa2=edgeX(g.a,ys), xb2=edgeX(g.b,ys); lo2=Math.min(xa2,xb2); hi2=Math.max(xa2,xb2); } }
-      if(vc<=0 && lc<=0 && vcs<=0) continue;
+      if(tsa>0 && hasLine){ var yt=yc-st.tsy; vct=clamp01((half+tow-Math.abs(yt-tip))/tsb+0.5);
+        if(vct>0){ var xa3=edgeX(g.a,yt), xb3=edgeX(g.b,yt); lo3=Math.min(xa3,xb3); hi3=Math.max(xa3,xb3); } }
+      if(vc<=0 && lc<=0 && vcs<=0 && lco<=0 && vct<=0) continue;
       var xa=edgeX(g.a,yc), xb=edgeX(g.b,yc), lo=Math.min(xa,xb), hi=Math.max(xa,xb);
       var ty=clamp01((g.bot-yc)/span), fa=op*(st.ab+(st.at-st.ab)*ty);
       var gl=st.glow>0 ? clamp01(1-(yc-tip)/st.glow)*0.6 : 0;
-      var lowX=Math.min(lo, lo-te+tdx), hiX=Math.max(hi, hi+te+tdx);
+      var lowX=Math.min(lo, lo-te+tdx-tow), hiX=Math.max(hi, hi+te+tdx+tow);
       if(vcs>0){ lowX=Math.min(lowX, lo2+st.shx-shb-1); hiX=Math.max(hiX, hi2+st.shx+shb+1); }
+      if(vct>0){ lowX=Math.min(lowX, lo3-te+tdx-tow+st.tsx-tsb-1); hiX=Math.max(hiX, hi3+te+tdx+tow+st.tsx+tsb+1); }
       var x0=Math.max(cx0, Math.floor(lowX)), x1=Math.min(cx1, Math.ceil(hiX));
       for(var px=x0;px<x1;px++){
         if(vcs>0){ var xs=px+0.5-st.shx, hs=clamp01((xs-lo2)/shb+0.5)*clamp01((hi2-xs)/shb+0.5), sa=sha*op*hs*vcs; if(sa>0) put(px,py,shc[0],shc[1],shc[2],sa); }
@@ -455,6 +463,8 @@ module.exports = function (CanvasMod) {
             var r=c1[0]+(c2[0]-c1[0])*u, gg=c1[1]+(c2[1]-c1[1])*u, b=c1[2]+(c2[2]-c1[2])*u;
             put(px,py, r+(ct[0]-r)*gl, gg+(ct[1]-gg)*gl, b+(ct[2]-b)*gl, fa*hc*vc); }
         }
+        if(vct>0){ var xt=px+0.5-st.tsx, ht=clamp01((xt-(lo3-te+tdx-tow))/tsb+0.5)*clamp01(((hi3+te+tdx+tow)-xt)/tsb+0.5), ta=tsa*op*ht*vct; if(ta>0) put(px,py,tsc[0],tsc[1],tsc[2],ta); }
+        if(lco>0){ var ho=clamp01(Math.min(px+1,hi+te+tdx+tow)-Math.max(px,lo-te+tdx-tow)); if(ho>0) put(px,py,toc[0],toc[1],toc[2],op*ho*lco); }
         if(lc>0){ var hl=clamp01(Math.min(px+1,hi+te+tdx)-Math.max(px,lo-te+tdx)); if(hl>0) put(px,py,ct[0],ct[1],ct[2],op*hl*lc); }
       }
     }
@@ -787,7 +797,7 @@ module.exports = function (CanvasMod) {
            e.overlayColor||'', e.overlayAlpha||0, srcId(e.src), srcId(e.fillSrc)];   // imaginea / overlay-ul pot veni din conditii
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
     else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'');
-    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', JSON.stringify([e.a,e.b]),
+    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', e.tipOutlineW||0, e.tipOutlineColor||'', e.tipShadowAlpha||0, e.tipShadowBlur||0, e.tipShadowX||0, e.tipShadowY||0, e.tipShadowColor||'', JSON.stringify([e.a,e.b]),
       'T'+Math.round(mbarTip(sig,e)));       // varful TREBUIE sa ramana ultimul (vezi mbarStrip)
     return p.join('~');
   }

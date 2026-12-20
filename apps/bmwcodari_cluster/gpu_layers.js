@@ -148,6 +148,10 @@ var BAR_FS = [
   'uniform vec2 u_tipx;',   // deplasarea liniei albe pe x
   'uniform vec4 u_sh;',     // umbra: opacitate, blur, x, y
   'uniform vec3 u_shc;',    // culoarea umbrei
+  'uniform vec3 u_tc;',     // culoarea conturului liniei
+  'uniform vec4 u_ts;',     // umbra liniei: opacitate, blur, x, y
+  'uniform vec3 u_tsc;',    // culoarea umbrei liniei
+  'uniform float u_to;',    // grosimea conturului liniei
   'float seg(float y, vec2 p, vec2 q, float x) {',
   '    if (y < q.y) return q.x;',
   '    if (y < p.y && p.y > q.y) return mix(p.x, q.x, (p.y - y) / (p.y - q.y));',
@@ -173,7 +177,14 @@ var BAR_FS = [
   '        vcs = clamp((bot - ys) / u_sh.y + 0.5, 0.0, 1.0) * clamp((ys - max(u_tip, top)) / u_sh.y + 0.5, 0.0, 1.0);',
   '        if (vcs > 0.0) { float xa2 = edge(ys, u_a01, u_a23, u_a45), xb2 = edge(ys, u_b01, u_b23, u_b45); lo2 = min(xa2, xb2); hi2 = max(xa2, xb2); }',
   '    }',
-  '    if (vc <= 0.0 && lc <= 0.0 && vcs <= 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    float lco = (u_mark.x > 0.0 && u_to > 0.0) ? clamp(min(p.y + 0.5, u_tip + half_ + u_to) - max(p.y - 0.5, u_tip - half_ - u_to), 0.0, 1.0) : 0.0;',
+  '    float vct = 0.0, lo3 = 0.0, hi3 = 0.0;',
+  '    if (u_ts.x > 0.0 && u_mark.x > 0.0) {',
+  '        float yt = p.y - u_ts.w;',
+  '        vct = clamp((half_ + u_to - abs(yt - u_tip)) / u_ts.y + 0.5, 0.0, 1.0);',
+  '        if (vct > 0.0) { float xa3 = edge(yt, u_a01, u_a23, u_a45), xb3 = edge(yt, u_b01, u_b23, u_b45); lo3 = min(xa3, xb3); hi3 = max(xa3, xb3); }',
+  '    }',
+  '    if (vc <= 0.0 && lc <= 0.0 && vcs <= 0.0 && lco <= 0.0 && vct <= 0.0) { gl_FragColor = vec4(0.0); return; }',
   '    float xa = edge(p.y, u_a01, u_a23, u_a45), xb = edge(p.y, u_b01, u_b23, u_b45);',
   '    float lo = min(xa, xb), hi = max(xa, xb);',
   '    float hc = clamp(min(p.x + 0.5, hi) - max(p.x - 0.5, lo), 0.0, 1.0);',
@@ -183,9 +194,13 @@ var BAR_FS = [
   '    vec3 col = mix(mix(u_c1, u_c2, u), u_ct, gl);',
   '    float fa = mix(u_fill.x, u_fill.y, ty) * hc * vc;',
   '    float la = clamp(min(p.x + 0.5, hi + u_mark.y + u_tipx.x) - max(p.x - 0.5, lo - u_mark.y + u_tipx.x), 0.0, 1.0) * lc;',
-  '    float a = la + fa * (1.0 - la);',
-  '    vec3 pc = u_ct * la + col * fa * (1.0 - la);',
-  '    if (vcs > 0.0) { float xs = p.x - u_sh.z; float sa = u_sh.x * clamp((xs - lo2) / u_sh.y + 0.5, 0.0, 1.0) * clamp((hi2 - xs) / u_sh.y + 0.5, 0.0, 1.0) * vcs; pc += u_shc * sa * (1.0 - a); a += sa * (1.0 - a); }',
+  '    float oa = lco > 0.0 ? clamp(min(p.x + 0.5, hi + u_mark.y + u_tipx.x + u_to) - max(p.x - 0.5, lo - u_mark.y + u_tipx.x - u_to), 0.0, 1.0) * lco : 0.0;',
+  '    vec3 pc = vec3(0.0); float a = 0.0;',
+  '    if (vcs > 0.0) { float xs = p.x - u_sh.z; float sa = u_sh.x * clamp((xs - lo2) / u_sh.y + 0.5, 0.0, 1.0) * clamp((hi2 - xs) / u_sh.y + 0.5, 0.0, 1.0) * vcs; pc = u_shc * sa; a = sa; }',
+  '    pc = col * fa + pc * (1.0 - fa); a = fa + a * (1.0 - fa);',
+  '    if (vct > 0.0) { float xt = p.x - u_ts.z; float ta = u_ts.x * clamp((xt - (lo3 - u_mark.y + u_tipx.x - u_to)) / u_ts.y + 0.5, 0.0, 1.0) * clamp(((hi3 + u_mark.y + u_tipx.x + u_to) - xt) / u_ts.y + 0.5, 0.0, 1.0) * vct; pc = u_tsc * ta + pc * (1.0 - ta); a = ta + a * (1.0 - ta); }',
+  '    pc = u_tc * oa + pc * (1.0 - oa); a = oa + a * (1.0 - oa);',
+  '    pc = u_ct * la + pc * (1.0 - la); a = la + a * (1.0 - la);',
   '    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }',
   '    gl_FragColor = vec4(pc / a, a * u_fill.w);',
   '}'
@@ -357,6 +372,10 @@ function createGpu(R, design, opts) {
     cr.uniform(ref, 'u_tipx', [st.tdx, 0]);
     cr.uniform(ref, 'u_sh', [st.sha, st.shb, st.shx, st.shy]);
     cr.uniform(ref, 'u_shc', [st.shc[0] / 255, st.shc[1] / 255, st.shc[2] / 255]);
+    cr.uniform(ref, 'u_tc', [st.toc[0] / 255, st.toc[1] / 255, st.toc[2] / 255]);
+    cr.uniform(ref, 'u_to', st.tow);
+    cr.uniform(ref, 'u_ts', [st.tsa, st.tsb, st.tsx, st.tsy]);
+    cr.uniform(ref, 'u_tsc', [st.tsc[0] / 255, st.tsc[1] / 255, st.tsc[2] / 255]);
     cr.uniform(ref, 'u_ext', [g.top - q.y, g.bot - q.y]);
     p.colKey = null; barColors(p, e);
     p.info = p.name + ' ' + q.w + 'x' + q.h + ' bara(fara imagini)';
