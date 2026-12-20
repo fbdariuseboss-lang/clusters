@@ -44,6 +44,7 @@
       "options": [ [ "auto", "Auto" ], [ "on", "Pornit" ], [ "off", "Oprit" ] ] },
     { "key": "fps", "label": "FPS (cat de des se actualizeaza bordul)", "type": "choice", "default": "15",
       "options": [ [ "5", "5 FPS" ], [ "10", "10 FPS" ], [ "15", "15 FPS" ], [ "20", "20 FPS" ], [ "25", "25 FPS" ] ] },
+    { "key": "scan_hu", "label": "Scaneaza headunit (doar citire): cauta resursele de desen ale masinii. Ruleaza o data, la 40 s dupa pornire; rezultatul apare in raport", "type": "choice", "default": "off", "options": [["off", "Oprit"], ["on", "Pornit"]] },
     { "key": "banda_jos", "label": "Acopera automat toata banda de jos a BMW (vechi). Implicit OPRIT: decupezi manual doar treapta cu tool-ul de decupare din Configurator", "type": "choice", "default": "off",
       "options": [ [ "off", "Oprit (decupez manual treapta)" ], [ "on", "Pornit (lasa automat toata banda libera)" ] ] },
     { "key": "gpu_text", "label": "Textele (viteza, ceas, treapta) desenate tot de GPU - fara lag la schimbare. Opreste daca vezi texte lipsa/gresite", "type": "choice", "default": "on",
