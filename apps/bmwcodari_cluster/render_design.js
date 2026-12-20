@@ -165,6 +165,11 @@ module.exports = function (CanvasMod) {
       if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
     e._op=clamp01(op); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
+    if(e.attachTo && _bars[e.attachTo] && _bars[e.attachTo]!==layer){
+      var be=effective(sig,_bars[e.attachTo]), bg=mbarGeom(be), ty=mbarTip(sig,be,bg), bst=mbarStyle(be);
+      e._cy=ty+num(e.attachDy,0);
+      if(e.attachX){ var ax=edgeX(bg.a,ty), bx=edgeX(bg.b,ty); e._cx=(ax+bx)/2+bst.tdx+num(e.attachDx,0); } else e._cx=(e.cx||0)+dx+num(e.attachDx,0);
+    }
     return e;
   }
 
@@ -413,33 +418,44 @@ module.exports = function (CanvasMod) {
     function n(v,d){ return num(v,d); }
     return { c1:rgba(e.color||'#1e6bff'), c2:rgba(e.color2||e.color||'#59c8ff'), ct:rgba(e.tipColor||'#ffffff'),
       ab:clamp01(n(e.fillBottom,0.6)), at:clamp01(n(e.fillTop,0.95)), glow:Math.max(0,n(e.glow,40)),
-      ts:Math.max(0,n(e.tipSize,6)), te:Math.max(0,n(e.tipExt,0)) };
+      ts:Math.max(0,n(e.tipSize,6)), te:Math.max(0,n(e.tipExt,0)), tdx:n(e.tipDx,0),
+      sha:clamp01(n(e.shadowAlpha,0)), shb:Math.max(1,n(e.shadowBlur,12)), shx:n(e.shadowX,0), shy:n(e.shadowY,6), shc:rgba(e.shadowColor||'#000000') };
   }
+  /* cat iese desenul barei in afara benzii (linia deplasata/extinsa + umbra) */
+  function mbarPad(st){ var px=Math.abs(st.tdx)+st.te, py=0;
+    if(st.sha>0){ px=Math.max(px, Math.ceil(st.shb+Math.abs(st.shx))+2); py=Math.ceil(st.shb+Math.abs(st.shy))+2; }
+    return {x:px, y:py}; }
   function drawMbar(cv,sig,e,op){
     var g=mbarGeom(e), st=mbarStyle(e), tip=Math.round(mbarTip(sig,e,g));   // px intreg = exact cheia din leafKey
     var d=cv.d, W=cv.w, cx0=cv._cx0||0, cy0=cv._cy0||0, cx1=(cv._cx1==null?cv.w:cv._cx1), cy1=(cv._cy1==null?cv.h:cv._cy1);
-    var span=(g.bot-g.top)||1, c1=st.c1, c2=st.c2, ct=st.ct;
+    var span=(g.bot-g.top)||1, c1=st.c1, c2=st.c2, ct=st.ct, sha=st.sha, shb=st.shb, shc=st.shc, tdx=st.tdx, te=st.te;
     function put(x,y,r,gg,b,a){ var i=(y*W+x)*4, ia=1-a;
       d[i]=(r*a+d[i]*ia)|0; d[i+1]=(gg*a+d[i+1]*ia)|0; d[i+2]=(b*a+d[i+2]*ia)|0; var na=a*255+d[i+3]*ia; d[i+3]=na>255?255:na; }
-    var half=st.ts/2;
-    var py0=Math.max(cy0, Math.floor(Math.min(tip-half, Math.max(g.top,tip))-1)), py1=Math.min(cy1, Math.ceil(Math.max(g.bot, tip+half)+1));
+    var half=st.ts/2, pad=mbarPad(st);
+    var py0=Math.max(cy0, Math.floor(Math.min(tip-half, Math.max(g.top,tip))-1)-pad.y), py1=Math.min(cy1, Math.ceil(Math.max(g.bot, tip+half)+1)+pad.y);
     for(var py=py0;py<py1;py++){
       var yc=py+0.5;
       var vc=clamp01(Math.min(yc+0.5,g.bot)-Math.max(yc-0.5,tip,g.top));
       var lc=st.ts>0 ? clamp01(Math.min(yc+0.5,tip+half)-Math.max(yc-0.5,tip-half)) : 0;
-      if(vc<=0 && lc<=0) continue;
+      var vcs=0, lo2=0, hi2=0;
+      if(sha>0){ var ys=yc-st.shy; vcs=clamp01((g.bot-ys)/shb+0.5)*clamp01((ys-Math.max(tip,g.top))/shb+0.5);
+        if(vcs>0){ var xa2=edgeX(g.a,ys), xb2=edgeX(g.b,ys); lo2=Math.min(xa2,xb2); hi2=Math.max(xa2,xb2); } }
+      if(vc<=0 && lc<=0 && vcs<=0) continue;
       var xa=edgeX(g.a,yc), xb=edgeX(g.b,yc), lo=Math.min(xa,xb), hi=Math.max(xa,xb);
       var ty=clamp01((g.bot-yc)/span), fa=op*(st.ab+(st.at-st.ab)*ty);
       var gl=st.glow>0 ? clamp01(1-(yc-tip)/st.glow)*0.6 : 0;
-      var x0=Math.max(cx0, Math.floor(lo-st.te)), x1=Math.min(cx1, Math.ceil(hi+st.te));
+      var lowX=Math.min(lo, lo-te+tdx), hiX=Math.max(hi, hi+te+tdx);
+      if(vcs>0){ lowX=Math.min(lowX, lo2+st.shx-shb-1); hiX=Math.max(hiX, hi2+st.shx+shb+1); }
+      var x0=Math.max(cx0, Math.floor(lowX)), x1=Math.min(cx1, Math.ceil(hiX));
       for(var px=x0;px<x1;px++){
+        if(vcs>0){ var xs=px+0.5-st.shx, hs=clamp01((xs-lo2)/shb+0.5)*clamp01((hi2-xs)/shb+0.5), sa=sha*op*hs*vcs; if(sa>0) put(px,py,shc[0],shc[1],shc[2],sa); }
         if(vc>0){
           var hc=clamp01(Math.min(px+1,hi)-Math.max(px,lo));
           if(hc>0){ var u=(xb!==xa)?clamp01((px+0.5-xa)/(xb-xa)):0;
             var r=c1[0]+(c2[0]-c1[0])*u, gg=c1[1]+(c2[1]-c1[1])*u, b=c1[2]+(c2[2]-c1[2])*u;
             put(px,py, r+(ct[0]-r)*gl, gg+(ct[1]-gg)*gl, b+(ct[2]-b)*gl, fa*hc*vc); }
         }
-        if(lc>0){ var hl=clamp01(Math.min(px+1,hi+st.te)-Math.max(px,lo-st.te)); if(hl>0) put(px,py,ct[0],ct[1],ct[2],op*hl*lc); }
+        if(lc>0){ var hl=clamp01(Math.min(px+1,hi+te+tdx)-Math.max(px,lo-te+tdx)); if(hl>0) put(px,py,ct[0],ct[1],ct[2],op*hl*lc); }
       }
     }
   }
@@ -618,7 +634,9 @@ module.exports = function (CanvasMod) {
 
   /* ---- intra in conditii: adnoteaza _kind pt. conversie unitate prag ---- */
   var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',consum:'cons',consum_med:'cons'};
+  var _bars=Object.create(null);   // id -> bara M (pentru "ataseaza la linia barei")
   function annotate(design){
+    (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ if(n.type==='mbar'&&n.id) _bars[n.id]=n; }); });
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); });
   }
   /* ---- WIDGETURI: grupuri bifate "ESTE WIDGET" (n.widget, n.widgetOrd = ordinea bifarii). Doar unul e vizibil;
@@ -643,6 +661,7 @@ module.exports = function (CanvasMod) {
     if(n._wd) return true;
     if(n.type==='text' && n.unitSrc) return true;      // textul se schimba cu unitatea bordului                                // stratele din widgeturi nu se coc in fundal (apar/dispar)
     if(n.bindings && n.bindings.length) return true;
+    if(n.attachTo) return true;                       // urmareste varful unei bare M
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
     if(n.type==='map' || n.type==='mbar') return true;
@@ -768,7 +787,7 @@ module.exports = function (CanvasMod) {
            e.overlayColor||'', e.overlayAlpha||0, srcId(e.src), srcId(e.fillSrc)];   // imaginea / overlay-ul pot veni din conditii
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
     else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'');
-    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, JSON.stringify([e.a,e.b]),
+    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', JSON.stringify([e.a,e.b]),
       'T'+Math.round(mbarTip(sig,e)));       // varful TREBUIE sa ramana ultimul (vezi mbarStrip)
     return p.join('~');
   }
@@ -791,8 +810,8 @@ module.exports = function (CanvasMod) {
     var w=Math.abs((e.width||100)*e._scale), h=Math.abs((e.height||100)*e._scale);
     var cx=e._cx, cy=e._cy, hx, hy;
     if(layer.type==='mbar'){
-      var g=mbarGeom(e), st=mbarStyle(e), sp=mbarSpan(g,g.top,g.bot), m=st.ts/2+2;
-      return { x0:sp[0]-st.te-2, y0:g.top-m, x1:sp[1]+st.te+2, y1:g.bot+m+st.ts };
+      var g=mbarGeom(e), st=mbarStyle(e), sp=mbarSpan(g,g.top,g.bot), m=st.ts/2+2, pd=mbarPad(st);
+      return { x0:sp[0]-pd.x-2, y0:g.top-m-pd.y, x1:sp[1]+pd.x+2, y1:g.bot+m+st.ts+pd.y };
     }
     if(layer.type==='imagebar' || (layer.type==='image' && e.fillSrc)){
       var pox=cx-w/2, poy=cy-h/2;
@@ -997,8 +1016,8 @@ module.exports = function (CanvasMod) {
     if(i<0 || j<0 || oldKey.slice(0,i)!==newKey.slice(0,j)) return null;
     var t0=+oldKey.slice(i+2), t1=+newKey.slice(j+2);
     var e=effective(sig,unit[0]), g=mbarGeom(e), s=mbarStyle(e), m=s.ts/2+2;
-    var y0=Math.min(t0,t1)-m, y1=Math.max(t0,t1)+m+s.glow, sp=mbarSpan(g,y0,y1);
-    return { x0:sp[0]-s.te-2, y0:y0, x1:sp[1]+s.te+2, y1:y1 };
+    var pd=mbarPad(s), y0=Math.min(t0,t1)-m-pd.y, y1=Math.max(t0,t1)+m+s.glow+pd.y, sp=mbarSpan(g,y0,y1);
+    return { x0:sp[0]-pd.x-2, y0:y0, x1:sp[1]+pd.x+2, y1:y1 };
   }
   function renderIncremental(cv, design, sig, st){
     applyWidgets(design, sig&&sig.widget);
@@ -1095,7 +1114,7 @@ module.exports = function (CanvasMod) {
     applyWidgets(design, sig&&sig.widget);
     var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
-    if(!design._annot){ walk(design.root||[], function(n){ (n.conditions||[]).forEach(function(c){ c._kind=SIG_KIND[c.signal]||''; }); }); design._annot=true; }
+    if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
 
     /* ANTI-LAG RANDARE: pe masina (opts.staticCache) nu redesenam straturile statice in
@@ -1209,5 +1228,5 @@ module.exports = function (CanvasMod) {
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+    drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

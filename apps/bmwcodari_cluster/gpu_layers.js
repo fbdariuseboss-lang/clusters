@@ -84,6 +84,7 @@ function textSpec(tpl) {      // { chars, max } sau null
 }
 /* strat de text care poate merge pe GPU: o linie, culoare/opacitate/text schimbate doar prin conditii */
 function textCandidate(n) {
+  if (n && n.attachTo) return null;
   if (!n || n.type !== 'text' || n.unitSrc || n.visible === false || n.clip || !/%[^%]+%/.test(n.text || '') || /\n/.test(n.text || '')) return null;
   var b = n.bindings || [], i;
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return null;
@@ -144,6 +145,9 @@ var BAR_FS = [
   'uniform vec2 u_mark;',   // grosimea liniei, cat iese in afara
   'uniform vec2 u_ext;',    // susul si josul benzii
   'uniform float u_tip;',
+  'uniform vec2 u_tipx;',   // deplasarea liniei albe pe x
+  'uniform vec4 u_sh;',     // umbra: opacitate, blur, x, y
+  'uniform vec3 u_shc;',    // culoarea umbrei
   'float seg(float y, vec2 p, vec2 q, float x) {',
   '    if (y < q.y) return q.x;',
   '    if (y < p.y && p.y > q.y) return mix(p.x, q.x, (p.y - y) / (p.y - q.y));',
@@ -163,7 +167,13 @@ var BAR_FS = [
   '    float top = u_ext.x, bot = u_ext.y, half_ = u_mark.x * 0.5;',
   '    float vc = clamp(min(p.y + 0.5, bot) - max(p.y - 0.5, max(u_tip, top)), 0.0, 1.0);',
   '    float lc = u_mark.x > 0.0 ? clamp(min(p.y + 0.5, u_tip + half_) - max(p.y - 0.5, u_tip - half_), 0.0, 1.0) : 0.0;',
-  '    if (vc <= 0.0 && lc <= 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    float vcs = 0.0, lo2 = 0.0, hi2 = 0.0;',
+  '    if (u_sh.x > 0.0) {',
+  '        float ys = p.y - u_sh.w;',
+  '        vcs = clamp((bot - ys) / u_sh.y + 0.5, 0.0, 1.0) * clamp((ys - max(u_tip, top)) / u_sh.y + 0.5, 0.0, 1.0);',
+  '        if (vcs > 0.0) { float xa2 = edge(ys, u_a01, u_a23, u_a45), xb2 = edge(ys, u_b01, u_b23, u_b45); lo2 = min(xa2, xb2); hi2 = max(xa2, xb2); }',
+  '    }',
+  '    if (vc <= 0.0 && lc <= 0.0 && vcs <= 0.0) { gl_FragColor = vec4(0.0); return; }',
   '    float xa = edge(p.y, u_a01, u_a23, u_a45), xb = edge(p.y, u_b01, u_b23, u_b45);',
   '    float lo = min(xa, xb), hi = max(xa, xb);',
   '    float hc = clamp(min(p.x + 0.5, hi) - max(p.x - 0.5, lo), 0.0, 1.0);',
@@ -172,15 +182,18 @@ var BAR_FS = [
   '    float gl = u_fill.z > 0.0 ? clamp(1.0 - (p.y - u_tip) / u_fill.z, 0.0, 1.0) * 0.6 : 0.0;',
   '    vec3 col = mix(mix(u_c1, u_c2, u), u_ct, gl);',
   '    float fa = mix(u_fill.x, u_fill.y, ty) * hc * vc;',
-  '    float la = clamp(min(p.x + 0.5, hi + u_mark.y) - max(p.x - 0.5, lo - u_mark.y), 0.0, 1.0) * lc;',
+  '    float la = clamp(min(p.x + 0.5, hi + u_mark.y + u_tipx.x) - max(p.x - 0.5, lo - u_mark.y + u_tipx.x), 0.0, 1.0) * lc;',
   '    float a = la + fa * (1.0 - la);',
+  '    vec3 pc = u_ct * la + col * fa * (1.0 - la);',
+  '    if (vcs > 0.0) { float xs = p.x - u_sh.z; float sa = u_sh.x * clamp((xs - lo2) / u_sh.y + 0.5, 0.0, 1.0) * clamp((hi2 - xs) / u_sh.y + 0.5, 0.0, 1.0) * vcs; pc += u_shc * sa * (1.0 - a); a += sa * (1.0 - a); }',
   '    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }',
-  '    gl_FragColor = vec4((u_ct * la + col * fa * (1.0 - la)) / a, a * u_fill.w);',
+  '    gl_FragColor = vec4(pc / a, a * u_fill.w);',
   '}'
 ].join('\n');
 
 function barCandidate(n) {
   if (!n || n.type !== 'mbar' || n.visible === false || n.clip) return false;
+  if (n.attachTo) return false;
   if (!n.a || !n.b || n.a.length < 2 || n.b.length < 2 || n.a.length > 6 || n.b.length > 6) return false;
   var i, b = n.bindings || [], c = n.conditions || [];
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
@@ -202,6 +215,7 @@ function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) r
 function candidate(n) {
   if (!n || n.type !== 'image' || !n.src || n.visible === false) return false;
   if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;   // progress / overlay de culoare: doar pe calea CPU (motorul le randeaza)
+  if (n.attachTo) return false;
   var b = n.bindings || [], hasRot = false, i;
   for (i = 0; i < b.length; i++) {
     if (b[i].prop === 'rotation') hasRot = true;
@@ -310,9 +324,9 @@ function createGpu(R, design, opts) {
   /* ---- 1) sursa fiecarei piese + dreptunghiul in care se poate misca (un pas = o piesa) ---- */
   function prepBar(p) {
     var e = R.effective({}, p.leaf), g = R.mbar.geom(e), st = R.mbar.style(e);
-    var xs = g.a.concat(g.b).map(function (q) { return q[0]; }), pad = st.ts + 2;
-    var x0 = Math.max(0, Math.floor(Math.min.apply(null, xs) - st.te - 2)), x1 = Math.min(W, Math.ceil(Math.max.apply(null, xs) + st.te + 2));
-    var y0 = Math.max(0, Math.floor(g.top - pad)), y1 = Math.min(design._stripTop != null ? design._stripTop : H, Math.ceil(g.bot + pad + 8));
+    var xs = g.a.concat(g.b).map(function (q) { return q[0]; }), pad = st.ts + 2, pd = R.mbar.pad(st);
+    var x0 = Math.max(0, Math.floor(Math.min.apply(null, xs) - pd.x - 2)), x1 = Math.min(W, Math.ceil(Math.max.apply(null, xs) + pd.x + 2));
+    var y0 = Math.max(0, Math.floor(g.top - pad - pd.y)), y1 = Math.min(design._stripTop != null ? design._stripTop : H, Math.ceil(g.bot + pad + 8 + pd.y));
     if (x1 <= x0 || y1 <= y0) { p.dead = true; return; }
     p.quad = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     p.geom = g; p.mask = null;
@@ -340,6 +354,9 @@ function createGpu(R, design, opts) {
     ['01', '23', '45'].forEach(function (n, k) { cr.uniform(ref, 'u_a' + n, a[k]); cr.uniform(ref, 'u_b' + n, b[k]); });
     cr.uniform(ref, 'u_size', [q.w, q.h]);
     cr.uniform(ref, 'u_mark', [st.ts, st.te]);
+    cr.uniform(ref, 'u_tipx', [st.tdx, 0]);
+    cr.uniform(ref, 'u_sh', [st.sha, st.shb, st.shx, st.shy]);
+    cr.uniform(ref, 'u_shc', [st.shc[0] / 255, st.shc[1] / 255, st.shc[2] / 255]);
     cr.uniform(ref, 'u_ext', [g.top - q.y, g.bot - q.y]);
     p.colKey = null; barColors(p, e);
     p.info = p.name + ' ' + q.w + 'x' + q.h + ' bara(fara imagini)';
