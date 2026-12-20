@@ -208,7 +208,7 @@ var BAR_FS = [
 
 function barCandidate(n) {
   if (!n || n.type !== 'mbar' || n.visible === false || n.clip) return false;
-  if (n.attachTo) return false;
+  if (n.attachTo || n.orient === 'h') return false;   // bara orizontala (rotita+inclinata) se deseneaza pe CPU
   if (!n.a || !n.b || n.a.length < 2 || n.b.length < 2 || n.a.length > 6 || n.b.length > 6) return false;
   var i, b = n.bindings || [], c = n.conditions || [];
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;

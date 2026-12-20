@@ -167,6 +167,7 @@ module.exports = function (CanvasMod) {
     e._op=clamp01(op); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
     if(e.attachTo && _bars[e.attachTo] && _bars[e.attachTo]!==layer){
       var be=effective(sig,_bars[e.attachTo]), bg=mbarGeom(be), ty=mbarTip(sig,be,bg), bst=mbarStyle(be);
+      if(bg.horiz){ var sk2=num(be.skew,0), cyb=bg.y0+bg.h/2; e._cy=e.attachX?(cyb+num(e.attachDy,0)):((e.cy||0)+dy+num(e.attachDy,0)); e._cx=ty+num(e.attachDx,0)+sk2*(e._cy-cyb); return e; }
       e._cy=ty+num(e.attachDy,0);
       if(e.attachX){ var ax=edgeX(bg.a,ty), bx=edgeX(bg.b,ty); e._cx=(ax+bx)/2+bst.tdx+num(e.attachDx,0); } else e._cx=(e.cx||0)+dx+num(e.attachDx,0);
     }
@@ -385,6 +386,7 @@ module.exports = function (CanvasMod) {
      Aceeasi formula e in shaderul din gpu_layers.js - se modifica impreuna. ---- */
   function mbarGeom(e){
     var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale, x0=e._cx-w/2, y0=e._cy-h/2;
+    if(e.orient==='h') return { a:[], b:[], x0:x0, y0:y0, w:w, h:h, bot:y0+h, top:y0, horiz:true };   // bara ORIZONTALA: umplere de la stanga la dreapta
     function edge(pts){ return (pts&&pts.length?pts:[[0,1],[0,0]]).map(function(p){ return [x0+p[0]*w, y0+p[1]*h]; }).sort(function(p,q){ return q[1]-p[1]; }); }
     var a=edge(e.a), b=edge(e.b);
     return { a:a, b:b, x0:x0, y0:y0, w:w, h:h, bot:Math.max(a[0][1],b[0][1]), top:Math.min(a[a.length-1][1],b[b.length-1][1]) };
@@ -397,11 +399,13 @@ module.exports = function (CanvasMod) {
   /* y (px pe panou) al varfului pentru valoarea curenta: interpolare intre reperele scalei */
   function mbarTip(sig,e,g){
     g=g||mbarGeom(e);
-    var sc=(e.scale&&e.scale.length>1?e.scale:[[0,1],[100,0]]).slice().sort(function(p,q){ return p[0]-q[0]; });
+    var sc=(e.scale&&e.scale.length>1?e.scale:[[0,1],[100,0]]).map(function(q){ return [bval(sig,q[0]),q[1]]; }).sort(function(p,q){ return p[0]-q[0]; });   // valorile scalei pot fi numere sau placeholdere (ex. %power_max%*0.8)
     var v=signalBase(sig,e.signal||'viteza'), i=0, ny;
+    if(e.orient==='h' && !(e.scale&&e.scale.length>1)) sc=[[0,0],[100,1]];
     if(v<=sc[0][0]) ny=sc[0][1];
     else if(v>=sc[sc.length-1][0]) ny=sc[sc.length-1][1];
     else { while(v>sc[i+1][0]) i++; ny=sc[i][1]+(sc[i+1][1]-sc[i][1])*(v-sc[i][0])/((sc[i+1][0]-sc[i][0])||1); }
+    if(e.orient==='h') return g.x0+ny*g.w;   // orizontal: varful e o pozitie pe X
     return g.y0+ny*g.h;
   }
   /* limitele pe x ale benzii intre doua inaltimi (pt. dreptunghiuri murdare stranse) */
@@ -429,6 +433,7 @@ module.exports = function (CanvasMod) {
     if(st.tsa>0){ px=Math.max(px, Math.abs(st.tdx)+st.te+st.tow+Math.ceil(st.tsb+Math.abs(st.tsx))+2); py=Math.max(py, Math.ceil(st.tsb+Math.abs(st.tsy)+st.tow)+2); }
     return {x:px, y:py}; }
   function drawMbar(cv,sig,e,op){
+    if(e.orient==='h' && !e._vert) return drawMbarH(cv,sig,e,op);
     var g=mbarGeom(e), st=mbarStyle(e), tip=Math.round(mbarTip(sig,e,g));   // px intreg = exact cheia din leafKey
     var d=cv.d, W=cv.w, cx0=cv._cx0||0, cy0=cv._cy0||0, cx1=(cv._cx1==null?cv.w:cv._cx1), cy1=(cv._cy1==null?cv.h:cv._cy1);
     var span=(g.bot-g.top)||1, c1=st.c1, c2=st.c2, ct=st.ct, sha=st.sha, shb=st.shb, shc=st.shc, tdx=st.tdx, te=st.te;
@@ -466,6 +471,46 @@ module.exports = function (CanvasMod) {
         if(vct>0){ var xt=px+0.5-st.tsx, ht=clamp01((xt-(lo3-te+tdx-tow))/tsb+0.5)*clamp01(((hi3+te+tdx+tow)-xt)/tsb+0.5), ta=tsa*op*ht*vct; if(ta>0) put(px,py,tsc[0],tsc[1],tsc[2],ta); }
         if(lco>0){ var ho=clamp01(Math.min(px+1,hi+te+tdx+tow)-Math.max(px,lo-te+tdx-tow)); if(ho>0) put(px,py,toc[0],toc[1],toc[2],op*ho*lco); }
         if(lc>0){ var hl=clamp01(Math.min(px+1,hi+te+tdx)-Math.max(px,lo-te+tdx)); if(hl>0) put(px,py,ct[0],ct[1],ct[2],op*hl*lc); }
+      }
+    }
+  }
+
+  /* BARA ORIZONTALA: o desenam cu algoritmul vertical intr-un canvas temporar ROTIT cu 90 de grade (latimea = inaltimea barii, inaltimea = latimea ei),
+     apoi o punem la loc, rotita inapoi si (optional) INCLINATA cu "skew" (paralelogram, ca la barile de pe bordurile BMW). Marginile A/B = marginea de sus / de jos,
+     scala = [valoare, pozitie X in 0..1]. Umbrele se rotesc odata cu bara. */
+  var _tmpH=null;
+  function drawMbarH(cv,sig,e,op){
+    var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale, cx=e._cx, cy=e._cy, sk=num(e.skew,0);
+    var st=mbarStyle(e), pd=mbarPad(st), P=Math.ceil(Math.max(pd.x,pd.y)+st.glow+st.ts+6);
+    var tw=Math.ceil(h)+2*P, th=Math.ceil(w)+2*P;
+    if(tw<8||th<8||tw>4000||th>4000) return;
+    if(!_tmpH||_tmpH.w<tw||_tmpH.h<th) _tmpH=new CanvasMod.Canvas(Math.max(tw,_tmpH?_tmpH.w:0), Math.max(th,_tmpH?_tmpH.h:0));
+    var T=_tmpH, TW=T.w, td=T.d;
+    for(var zy=0;zy<th;zy++) td.fill(0, zy*TW*4, (zy*TW+tw)*4);
+    var Cx=P+Math.ceil(h/2), Cy=P+Math.ceil(w/2), fy=cy-Math.floor(cy);
+    var e2={}, k; for(k in e) e2[k]=e[k];
+    e2.orient='v'; e2._vert=true; e2.width=e.height; e2.height=e.width; e2._scale=e._scale; e2._cx=Cx+fy; e2._cy=Cy;
+    var ea=(e.a&&e.a.length?e.a:[[0,0],[1,0]]), eb=(e.b&&e.b.length?e.b:[[0,1],[1,1]]);
+    e2.a=ea.map(function(p){ return [p[1],1-p[0]]; }); e2.b=eb.map(function(p){ return [p[1],1-p[0]]; });
+    e2.scale=(e.scale&&e.scale.length>1?e.scale:[[0,0],[100,1]]).map(function(s2){ return [s2[0],1-s2[1]]; });
+    e2.shadowX=num(e.shadowY,6); e2.shadowY=-num(e.shadowX,0); e2.tipShadowX=num(e.tipShadowY,3); e2.tipShadowY=-num(e.tipShadowX,0);
+    T._cx0=0; T._cy0=0; T._cx1=tw; T._cy1=th;
+    drawMbar(T, sig, e2, op);
+    T._cx0=null; T._cy0=null; T._cx1=null; T._cy1=null;
+    // rotire inapoi (+ shear): pixel destinatie (x,y) <- temp coloana Cx+y-floor(cy), rand (Cy-dxun-0.5), dxun = x+.5-cx - sk*(y+.5-cy)
+    var d=cv.d, W=cv.w, c0=cv._cx0||0, r0=cv._cy0||0, c1=(cv._cx1==null?cv.w:cv._cx1), r1=(cv._cy1==null?cv.h:cv._cy1);
+    var ext=Math.ceil(w/2+P+Math.abs(sk)*(h/2+P))+2, yA=Math.max(r0,Math.floor(cy-h/2-P)), yB=Math.min(r1,Math.ceil(cy+h/2+P)+1);
+    var xA=Math.max(c0,Math.floor(cx-ext)), xB=Math.min(c1,Math.ceil(cx+ext)), fcy=Math.floor(cy);
+    for(var y=yA;y<yB;y++){
+      var col=Cx+y-fcy; if(col<0||col>=tw) continue;
+      for(var x=xA;x<xB;x++){
+        var dxun=(x+0.5-cx)-sk*(y+0.5-cy), t=(Cy-dxun)-0.5, j0=Math.floor(t), f=t-j0;
+        if(j0<-1||j0>=th) continue;
+        var i0=j0>=0&&j0<th?((j0*TW+col)*4):-1, i1=(j0+1>=0&&j0+1<th)?(((j0+1)*TW+col)*4):-1, g0=1-f;
+        var a0=i0>=0?td[i0+3]:0, a1=i1>=0?td[i1+3]:0, sa=a0*g0+a1*f; if(sa<=0.5) continue;
+        var r=(i0>=0?td[i0]*g0:0)+(i1>=0?td[i1]*f:0), g1=(i0>=0?td[i0+1]*g0:0)+(i1>=0?td[i1+1]*f:0), b=(i0>=0?td[i0+2]*g0:0)+(i1>=0?td[i1+2]*f:0);
+        var di=(y*W+x)*4, ia=1-sa/255;
+        d[di]=(r+d[di]*ia)|0; d[di+1]=(g1+d[di+1]*ia)|0; d[di+2]=(b+d[di+2]*ia)|0; var na=sa+d[di+3]*ia; d[di+3]=na>255?255:na;
       }
     }
   }
@@ -797,7 +842,7 @@ module.exports = function (CanvasMod) {
            e.overlayColor||'', e.overlayAlpha||0, srcId(e.src), srcId(e.fillSrc)];   // imaginea / overlay-ul pot veni din conditii
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'');
     else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'');
-    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', e.tipOutlineW||0, e.tipOutlineColor||'', e.tipShadowAlpha||0, e.tipShadowBlur||0, e.tipShadowX||0, e.tipShadowY||0, e.tipShadowColor||'', JSON.stringify([e.a,e.b]),
+    else if(layer.type==='mbar') p.push(e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', e.tipOutlineW||0, e.tipOutlineColor||'', e.tipShadowAlpha||0, e.tipShadowBlur||0, e.tipShadowX||0, e.tipShadowY||0, e.tipShadowColor||'', e.orient||'', e.skew||0, JSON.stringify([e.a,e.b]),
       'T'+Math.round(mbarTip(sig,e)));       // varful TREBUIE sa ramana ultimul (vezi mbarStrip)
     return p.join('~');
   }
@@ -820,7 +865,10 @@ module.exports = function (CanvasMod) {
     var w=Math.abs((e.width||100)*e._scale), h=Math.abs((e.height||100)*e._scale);
     var cx=e._cx, cy=e._cy, hx, hy;
     if(layer.type==='mbar'){
-      var g=mbarGeom(e), st=mbarStyle(e), sp=mbarSpan(g,g.top,g.bot), m=st.ts/2+2, pd=mbarPad(st);
+      var g=mbarGeom(e), st=mbarStyle(e);
+      if(g.horiz){ var PH=Math.ceil(Math.max(mbarPad(st).x,mbarPad(st).y)+st.glow+st.ts+6), sx=Math.abs(num(e.skew,0))*(g.h/2+PH);
+        return { x0:g.x0-PH-sx-2, y0:g.y0-PH-2, x1:g.x0+g.w+PH+sx+2, y1:g.y0+g.h+PH+2 }; }
+      var sp=mbarSpan(g,g.top,g.bot), m=st.ts/2+2, pd=mbarPad(st);
       return { x0:sp[0]-pd.x-2, y0:g.top-m-pd.y, x1:sp[1]+pd.x+2, y1:g.bot+m+st.ts+pd.y };
     }
     if(layer.type==='imagebar' || (layer.type==='image' && e.fillSrc)){
@@ -1021,7 +1069,7 @@ module.exports = function (CanvasMod) {
   }
   /* bara M la care s-a miscat DOAR varful -> recompunem numai fasia dintre pozitia veche si cea noua */
   function mbarStrip(sig, unit, oldKey, newKey){
-    if(unit.length!==1 || unit[0].type!=='mbar') return null;
+    if(unit.length!==1 || unit[0].type!=='mbar' || unit[0].orient==='h') return null;
     var i=oldKey.lastIndexOf('~T'), j=newKey.lastIndexOf('~T');
     if(i<0 || j<0 || oldKey.slice(0,i)!==newKey.slice(0,j)) return null;
     var t0=+oldKey.slice(i+2), t1=+newKey.slice(j+2);
