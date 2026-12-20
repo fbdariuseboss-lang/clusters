@@ -330,7 +330,7 @@ function createGpu(R, design, opts) {
 
   var G = {
     pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
-    live: false, failed: null, sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
+    live: false, failed: null, stepMax: 0, stepWho: '', sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
   var next = 0, timer = null, cr = null, getSig = null, lastTick = 0, textBytes = 0;
   function clOf(p) { return p.cl || cr; }
@@ -518,7 +518,7 @@ function createGpu(R, design, opts) {
     next++;
     try { prepPiece(p); } catch (e) { p.dead = true; log('gpu prep "' + p.name + '": ' + (e && e.message || e)); }
     if (p.text && p.dead) { var hi = G.hide.indexOf(p.leaf); if (hi >= 0) G.hide.splice(hi, 1); pieces.splice(pieces.indexOf(p), 1); next--; log('gpu text "' + p.name + '" ramane pe CPU'); }
-    G.prepMs += Date.now() - t;
+    var dt = Date.now() - t; G.prepMs += dt; if (!(dt <= G.stepMax)) { G.stepMax = dt; G.stepWho = p.name; }
     return next >= pieces.length;
   };
 

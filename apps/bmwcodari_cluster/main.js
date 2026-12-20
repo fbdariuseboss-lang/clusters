@@ -18,16 +18,17 @@ var fs = require('fs');
    trimite prin butonul "Trimite loguri" (ntfy). */
 /* ---- SCAN HEADUNIT (doar citire): cauta resursele de desen ale masinii (scene .ramses/.ramres, imagini, scripturi) ca sa stim de unde
    le putem lua. Porneste o singura data, doar cand setarea "scan_hu" = pornit; ruleaza pe bucati de ~12 ms ca sa nu blocheze bordul. ---- */
-var SCAN = { state:'oprit', roots:[], dirs:0, files:0, ext:{}, hits:[], t0:0, ms:0, err:'', big:[] };
+var SCAN = { state:'oprit', roots:[], dirs:0, files:0, ext:{}, hits:[], t0:0, ms:0, err:'', big:[], tops:[], apps:[], par:[], catN:0 };
 function scanHeadunit(done){
-  var ROOTS=['/var/opt/public','/usr/lib/oap-mainapp','/usr/share','/opt','/etc/oap','/var/opt'], SKIP=/^\/(proc|sys|dev|run|tmp)(\/|$)/;
-  var MAXF=80000, MAXD=9, MAXMS=120000, NAME=/car|vehicle|fahrzeug|exterior|body|top.?view|silhouet|bmw|x4|g02|model|ramses|scene|skin|theme/i;
-  var EXT_OF=/\.([a-z0-9]{1,8})$/i, KEEP={ramses:1,ramres:1,png:1,svg:1,jpg:1,jpeg:1,webp:1,qml:1,tgz:1,pack:1};
+  var ROOTS=['/var/opt/public','/usr/lib/oap-mainapp','/usr/share','/opt','/etc','/var/opt','/usr/lib','/usr/bin','/home','/data','/srv','/mnt','/media'], SKIP=/^\/(proc|sys|dev|run|tmp)(\/|$)/;
+  var MAXF=200000, MAXD=10, MAXMS=240000, NAME=/car|vehicle|fahrzeug|exterior|body|top.?view|silhouet|bmw|x4|g02|model|ramses|scene|skin|theme|consum|verbrauch|fuel|energy|range|reichweite|trip|odometer|signal|param|config|someip|diag|did|ecu|coding|rhmi|hmi/i;
+  var EXT_OF=/\.([a-z0-9]{1,8})$/i, KEEP={ramses:1,ramres:1,png:1,svg:1,jpg:1,jpeg:1,webp:1,qml:1,tgz:1,pack:1,json:1,xml:1,js:1,conf:1,cfg:1,ini:1,yaml:1,yml:1,lua:1,sh:1,rhmi:1,bin:1,zip:1,so:0};
   var queue=[], q0=0, cur=null, entries=null, ei=0;
   SCAN.state='ruleaza'; SCAN.t0=Date.now(); SCAN.roots=[]; SCAN.dirs=0; SCAN.files=0; SCAN.ext={}; SCAN.hits=[]; SCAN.big=[];
-  ROOTS.forEach(function(r){ try { if(fs.existsSync(r)){ queue.push([r,0]); SCAN.roots.push(r); } } catch(e){} });
+  ROOTS.forEach(function(r){ try { if(fs.existsSync(r)){ queue.push([r,0]); SCAN.roots.push(r); try { var lt=fs.readdirSync(r).slice(0,40); SCAN.tops.push(r+': '+lt.join(' ')); } catch(e){} } } catch(e){} });
+  ['/var/opt/public/oap','/usr/lib/oap-mainapp/preinstalled_apps','/var/opt/oap','/opt/oap'].forEach(function(r){ try { if(fs.existsSync(r)) SCAN.apps.push(r+': '+fs.readdirSync(r).slice(0,80).join(' ')); } catch(e){} });
   function finish(why){ SCAN.state='gata ('+why+')'; SCAN.ms=Date.now()-SCAN.t0;
-    try { var out=['# scan headunit '+new Date().toISOString(), '# radacini: '+SCAN.roots.join(' '), '# dir='+SCAN.dirs+' fisiere='+SCAN.files, '# extensii: '+JSON.stringify(SCAN.ext), '# --- potriviri ---'];
+    try { var out=['# scan headunit '+new Date().toISOString(), '# radacini: '+SCAN.roots.join(' '), '# dir='+SCAN.dirs+' fisiere='+SCAN.files, '# extensii: '+JSON.stringify(SCAN.ext)].concat(SCAN.tops.map(function(t){ return '# TOP '+t; }), SCAN.apps.map(function(t){ return '# APPS '+t; }), ['# --- potriviri ---']);
       SCAN.hits.forEach(function(h){ out.push(h.size+'\t'+h.p); }); out.push('# --- cele mai mari fisiere de tip resursa ---'); SCAN.big.forEach(function(h){ out.push(h.size+'\t'+h.p); });
       fs.writeFileSync('/tmp/bmwcodari_scan.txt', out.join('\n')+'\n'); } catch(e){ SCAN.err='scriere: '+(e&&e.message||e); }
     try { diagAdd('SCAN gata: '+SCAN.dirs+' dir, '+SCAN.files+' fisiere, '+SCAN.hits.length+' potriviri, '+SCAN.ms+'ms'); } catch(e){}
@@ -50,7 +51,7 @@ function scanHeadunit(done){
         var m=EXT_OF.exec(name), x=m?m[1].toLowerCase():'(fara)';
         SCAN.ext[x]=(SCAN.ext[x]||0)+1;
         if(KEEP[x]){
-          if(NAME.test(p) && SCAN.hits.length<400) SCAN.hits.push({p:p,size:st.size});
+          if(NAME.test(p) && SCAN.hits.length<900) SCAN.hits.push({p:p,size:st.size});
           if(SCAN.big.length<60 || st.size>SCAN.big[SCAN.big.length-1].size){ SCAN.big.push({p:p,size:st.size}); SCAN.big.sort(function(a,b){ return b.size-a.size; }); if(SCAN.big.length>60) SCAN.big.length=60; }
         }
       }
@@ -576,7 +577,23 @@ function startEngine(ctx){
     DBG('catalog SOME/IP: '+engine.bcCandidates.length+' BC / '+engine.gearCandidates.length+' cutie');
     engine.bcCandidates.forEach(function(c){ diagAdd('BC candidat: '+c); }); engine.gearCandidates.forEach(function(c){ diagAdd('CUTIE candidat: '+c); }); engine.hibCandidates.forEach(function(c){ diagAdd('HIB candidat: '+c); });
   } catch(e){ engine.catInfo='catalog eroare: '+(e&&e.message||e); } }, 20000);
-  setTimeout(function(){ try { if(SCAN.state==='oprit' && ctx.settings && ctx.settings.get && ctx.settings.get('scan_hu')==='on') scanHeadunit(); } catch(e){ diagAdd('scan: '+(e&&e.message||e)); } }, 40000);
+  setTimeout(function(){ try { if(SCAN.state==='oprit' && ctx.settings && ctx.settings.get && ctx.settings.get('scan_hu')==='on'){
+      try { dumpCatalog(); } catch(e){ SCAN.err='catalog: '+(e&&e.message||e); }
+      scanHeadunit(); } } catch(e){ diagAdd('scan: '+(e&&e.message||e)); } }, 40000);
+  /* toti parametrii din catalogul SOME/IP: lista completa in /tmp/bmwcodari_catalog.txt + cele cu nume utile (consum, autonomie, drum, energie, uși, anvelope...) in raport */
+  function dumpCatalog(){
+    var f='/etc/oap/someip/someip-interfaces.json'; if(!fs.existsSync(f)){ SCAN.par.push('catalog negasit'); return; }
+    var cat=JSON.parse(fs.readFileSync(f,'utf8')), flat=[], seen={}, par=[], n=0;
+    var rePar=/consum|verbrauch|fuel|kraftstoff|range|reichweite|trip|energy|energie|odometer|kilometer|mileage|average|durchschnitt|tire|reifen|pressure|\bdoor|tuer|lamp|light|licht|outsidetemp|oil|speed|rpm|torque|power|batt|charge|climate|park|lane|cruise|navigation|route|\beta\b|exterior|vehiclestate|statusnew/i;
+    (function w(o,path,d){ if(!o||typeof o!=='object'||d>7||n>60000) return;
+      Object.keys(o).forEach(function(k){ var p2=path?path+'.'+k:k; n++;
+        var v=o[k]; if(v&&typeof v==='object'){ if(d>=2) flat.push(p2); w(v,p2,d+1); }
+        else { flat.push(p2+'='+String(v).slice(0,60)); }
+        if(d>=2 && rePar.test(k)){ var sh=p2.split('.').slice(-3).join('.'); if(!seen[sh]){ seen[sh]=1; par.push(sh); } } }); })(cat,'',0);
+    SCAN.catN=n; SCAN.par=par.slice(0,400);
+    fs.writeFileSync('/tmp/bmwcodari_catalog.txt', flat.join('\n')+'\n');
+    diagAdd('CATALOG: '+n+' noduri, '+par.length+' parametri cu nume utile');
+  }
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
     if(/^unit_(speed|temp|power|dist)$/.test(k)) engine.resetFrame();
     if(k==='widget_next') engine.nextWidget('setari');
@@ -772,7 +789,11 @@ function startEngine(ctx){
       L.push('SCAN headunit: '+SCAN.state+(SCAN.state!=='oprit'?' | dir='+SCAN.dirs+' fisiere='+SCAN.files+' potriviri='+SCAN.hits.length+(SCAN.err?' | '+SCAN.err:''):' (setarea "Scaneaza headunit" e oprita)'));
       if(SCAN.state.indexOf('gata')===0){ L.push('  ext: '+Object.keys(SCAN.ext).sort(function(a,b){ return SCAN.ext[b]-SCAN.ext[a]; }).slice(0,12).map(function(k){ return k+'='+SCAN.ext[k]; }).join(' '));
         SCAN.hits.filter(function(h){ return /\.(ramses|ramres)$/i.test(h.p); }).concat(SCAN.hits.filter(function(h){ return !/\.(ramses|ramres)$/i.test(h.p); })).slice(0,14).forEach(function(h){ L.push('  SC '+h.size+' '+h.p); });
+        SCAN.tops.slice(0,14).forEach(function(t){ L.push('  TOP '+t.slice(0,150)); });
+        SCAN.apps.slice(0,6).forEach(function(t){ L.push('  APPS '+t.slice(0,170)); });
         L.push('  lista completa: /tmp/bmwcodari_scan.txt'); }
+      if(SCAN.par.length){ L.push('PARAMETRI catalog ('+SCAN.par.length+', lista completa /tmp/bmwcodari_catalog.txt):'); for(var pi=0;pi<SCAN.par.length&&pi<30;pi++) L.push('  P '+SCAN.par[pi]); }
+      try { if(gpu && gpu.stepMax!=null) L.push('INCARCARE GPU: pas maxim='+gpu.stepMax+'ms ('+(gpu.stepWho||'?')+') | total pregatire='+Math.round(gpu.prepMs||0)+'ms'); } catch(e){}
       L.push('CUTIE MDrive.dataDisplayGearbox: program='+(ext.mProg||'nu a venit')+' | brut='+ext.mProgRaw+(ext.mProgAt?' | acum '+Math.round((Date.now()-ext.mProgAt)/1000)+'s':''));
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('PUTERE: kW='+fmt(sig.putere,1)+' = '+fmt(sig.putere*1.35962,0)+'CP | cuplu='+fmt(sig.cuplu,0)+'Nm la rpm='+sig.turatie+' | max '+fmt(sig.putere_max*1.35962,0)+'CP / '+fmt(sig.cuplu_max,0)+'Nm (Setari hp/nm)');
