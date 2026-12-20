@@ -193,8 +193,11 @@ module.exports = function (CanvasMod) {
   /* deseneaza o imagine RGBA scalata RESPECTAND transparenta (alpha blend).
      cv.drawImage din kit forteaza alpha=255 (opac) -> centrul transparent al unui
      cadru PNG devenea NEGRU si acoperea harta. Asta pastreaza gaura transparenta. */
-  function blendScaled(cv, src, sw, sh, x, y, w, h, op){
+  function blendScaled(cv, src, sw, sh, x, y, w, h, op, cr){
     op = (op==null?1:op);
+    /* cr = imagine decupata (dx,dy,dw,dh): sw/sh raman marimea PLINA, iar src tine doar dreptunghiul decupat.
+       Coordonatele sursa se calculeaza exact ca pe imaginea plina, apoi se muta in decupaj -> identic la pixel. */
+    var cdx=cr?cr.dx:0, cdy=cr?cr.dy:0, cdw=cr?cr.dw:sw, cdh=cr?cr.dh:sh;
     var dw=cv.w, dh=cv.h, d=cv.d;
     var x0=Math.max(cv._cx0||0,Math.round(x)), y0=Math.max(cv._cy0||0,Math.round(y));
     var x1=Math.min(cv._cx1==null?dw:cv._cx1,Math.round(x+w)), y1=Math.min(cv._cy1==null?dh:cv._cy1,Math.round(y+h));
@@ -202,8 +205,9 @@ module.exports = function (CanvasMod) {
     /* CALE RAPIDA: imagine 1:1 (fara scalare) la pozitie intreaga -> blend direct pe randuri,
        fara calcul de coordonata sursa per pixel. Identic la pixel (sursa = pixelii imaginii). */
     if(sw===w && sh===h && x===(x|0) && y===(y|0)){
+      if(cr){ x0=Math.max(x0, x+cdx); x1=Math.min(x1, x+cdx+cdw); y0=Math.max(y0, y+cdy); y1=Math.min(y1, y+cdy+cdh); }
       for(var py=y0;py<y1;py++){
-        var srow=((py-y)*sw + (x0-x))*4, di=(py*dw+x0)*4;
+        var srow=((py-y-cdy)*cdw + (x0-x-cdx))*4, di=(py*dw+x0)*4;
         for(var px=x0;px<x1;px++,di+=4,srow+=4){
           var sa2=src[srow+3]*op; if(sa2<=0) continue;
           var a2=sa2/255, ia2=1-a2;
@@ -217,9 +221,11 @@ module.exports = function (CanvasMod) {
     }
     var fx=sw/w, fy=sh/h;
     for(var py=y0;py<y1;py++){
-      var syv=Math.min(sh-1, ((py-y+0.5)*fy)|0)*sw, di=(py*dw+x0)*4;
+      var syf=Math.min(sh-1, ((py-y+0.5)*fy)|0)-cdy; if(syf<0||syf>=cdh) continue;
+      var syv=syf*cdw, di=(py*dw+x0)*4;
       for(var px=x0;px<x1;px++,di+=4){
-        var si=(syv+Math.min(sw-1, ((px-x+0.5)*fx)|0))*4, sa=src[si+3]*op;
+        var sxf=Math.min(sw-1, ((px-x+0.5)*fx)|0)-cdx; if(sxf<0||sxf>=cdw) continue;
+        var si=(syv+sxf)*4, sa=src[si+3]*op;
         if(sa<=0) continue;
         var a=sa/255, ia=1-a;
         d[di]  =(src[si]  *a + d[di]  *ia)|0;
@@ -232,8 +238,9 @@ module.exports = function (CanvasMod) {
 
   /* ca blendScaled dar ROTIT cu `deg` in jurul centrului (cx,cy): ca imaginile (ex. un ac
      rotativ, un logo) sa poata fi ANIMATE pe rotatie, nu doar formele vectoriale. */
-  function blendScaledRot(cv, src, sw, sh, cx, cy, w, h, op, deg){
+  function blendScaledRot(cv, src, sw, sh, cx, cy, w, h, op, deg, cr){
     op=(op==null?1:op);
+    var cdx=cr?cr.dx:0, cdy=cr?cr.dy:0, cdw=cr?cr.dw:sw, cdh=cr?cr.dh:sh;   // imagine decupata: sw/sh = marimea plina
     var a=deg*Math.PI/180, ca=Math.cos(a), sa=Math.sin(a), hw=w/2, hh=h/2;
     var ex=Math.abs(hw*ca)+Math.abs(hh*sa), ey=Math.abs(hw*sa)+Math.abs(hh*ca);
     var dw=cv.w, dh=cv.h, d=cv.d;
@@ -245,7 +252,8 @@ module.exports = function (CanvasMod) {
         var u=(lx+hw)/w; if(u<0||u>=1) continue;
         var v=(ly+hh)/h; if(v<0||v>=1) continue;
         var sx=(u*sw)|0; if(sx>=sw)sx=sw-1; var sy=(v*sh)|0; if(sy>=sh)sy=sh-1;
-        var si=(sy*sw+sx)*4, s3=src[si+3]*op; if(s3<=0) continue;
+        sx-=cdx; sy-=cdy; if(sx<0||sy<0||sx>=cdw||sy>=cdh) continue;
+        var si=(sy*cdw+sx)*4, s3=src[si+3]*op; if(s3<=0) continue;
         var aa=s3/255, ia=1-aa, di=(py*dw+px)*4;
         d[di]  =(src[si]  *aa + d[di]  *ia)|0;
         d[di+1]=(src[si+1]*aa + d[di+1]*ia)|0;
@@ -355,6 +363,8 @@ module.exports = function (CanvasMod) {
         }
         var out={w:j.w,h:j.h,data:j.out};
         finishOpaque(out, j.ox0, j.oy0, j.ox1, j.oy1);   // cutia opaca + raza max (pt. bbox strans la imagini mari/ace)
+        cropToOpaque(out);   // MEMORIE: pastram doar pixelii vizibili (un overlay 1920x720 cu un logo mic: 5.3MB -> ~0.2MB)
+        j.out=null;
         imgCache[dataUrl]=out; delete decJobs[dataUrl]; return true;
       }
     }catch(e){ imgCache[dataUrl]=null; delete decJobs[dataUrl]; return true; }
@@ -368,6 +378,30 @@ module.exports = function (CanvasMod) {
   /* o DATA pe imagine: cutia care contine pixelii ne-transparenti + raza max fata de centru.
      Asa stratul-imagine are un bbox STRANS (un ac 474x474 e de fapt o dunga subtire) -> regiuni
      murdare mult mai mici la randarea incrementala. */
+  /* DECUPARE LA PIXELII VIZIBILI (anti-OOM pe MGU): imaginea ramane cu w/h originale (pozitionare, _ob, bbox),
+     dar data tine doar dreptunghiul cu alfa > 0: dx,dy,dw,dh. Ce e in afara e transparent oricum, deci desenul e
+     identic la pixel. Bordurile cu overlay-uri pe tot ecranul (iDrive 8: 65MB -> ~19MB) nu mai umplu memoria. */
+  function cropToOpaque(im){
+    var ob=im._ob, w=im.w, h=im.h;
+    if(!ob || ob.empty){ im.data=new Uint8Array(4); im.dx=0; im.dy=0; im.dw=1; im.dh=1; return; }
+    var dx=ob.x0, dy=ob.y0, dw=ob.x1-ob.x0, dh=ob.y1-ob.y0;
+    if(dw*dh >= w*h*0.85){ im.dx=0; im.dy=0; im.dw=w; im.dh=h; return; }   // aproape plina: nu merita
+    var src=im.data, out=new Uint8Array(dw*dh*4);
+    for(var y=0;y<dh;y++){ var s=((dy+y)*w+dx)*4; out.set(src.subarray(s, s+dw*4), y*dw*4); }
+    im.data=out; im.dx=dx; im.dy=dy; im.dw=dw; im.dh=dh;
+  }
+  /* imaginea plina (w*h) dintr-una decupata: doar pentru pregatirea pieselor GPU (temporar, una cate una) */
+  function fullImage(im){
+    if(!im || im.dw==null || (im.dx===0 && im.dy===0 && im.dw===im.w && im.dh===im.h)) return im;
+    var out=new Uint8Array(im.w*im.h*4);
+    if(!(im._ob && im._ob.empty)) for(var y=0;y<im.dh;y++) out.set(im.data.subarray(y*im.dw*4, (y+1)*im.dw*4), ((im.dy+y)*im.w+im.dx)*4);
+    return { w:im.w, h:im.h, data:out, _ob:im._ob, dx:0, dy:0, dw:im.w, dh:im.h };
+  }
+  /* blendScaled pe o imagine (decupata sau nu): dreptunghiul decupat se pune exact unde era in imaginea plina */
+  function blendIm(cv, im, x, y, w, h, op){
+    if(im._ob && im._ob.empty && im.dw!=null) return;
+    blendScaled(cv, im.data, im.w, im.h, x, y, w, h, op, im.dw!=null?im:null);
+  }
   function finishOpaque(im, x0, y0, x1, y1){
     var w=im.w, h=im.h;
     if(x1<0){ im._ob={x0:0,y0:0,x1:0,y1:0,empty:true,rmax:0}; return; }
@@ -547,7 +581,7 @@ module.exports = function (CanvasMod) {
   function drawProgress(cv,e,w,h,cx,cy,op){
     var ox=cx-w/2, oy=cy-h/2, f=clamp01(e._fill), dir=e.dir||'left';
     var base=e.src?decodePNG(e.src):null;
-    if(base) blendScaled(cv, base.data, base.w, base.h, ox, oy, w, h, op); else if(e.type==='imagebar') placeholder(cv,ox,oy,w,h);
+    if(base) blendIm(cv, base, ox, oy, w, h, op); else if(e.type==='imagebar') placeholder(cv,ox,oy,w,h);
     if(f<=0) return;
     var fi=e.fillSrc?decodePNG(e.fillSrc):null;
     var bx0=ox, by0=oy, bx1=ox+w, by1=oy+h;
@@ -562,7 +596,7 @@ module.exports = function (CanvasMod) {
     var nx0=Math.max(s0||0, rx0), ny0=Math.max(s1||0, ry0), nx1=Math.min(s2==null?cv.w:s2, rx1), ny1=Math.min(s3==null?cv.h:s3, ry1);
     if(nx1<=nx0 || ny1<=ny0) return;
     cv._cx0=nx0; cv._cy0=ny0; cv._cx1=nx1; cv._cy1=ny1;
-    if(fi) blendScaled(cv, fi.data, fi.w, fi.h, ox, oy, w, h, op);
+    if(fi) blendIm(cv, fi, ox, oy, w, h, op);
     else cv.fillRect(nx0, ny0, nx1-nx0, ny1-ny0, colAlpha(e.color||'#2cc6ff', op*0.85));
     cv._cx0=s0; cv._cy0=s1; cv._cx1=s2; cv._cy1=s3;
   }
@@ -591,8 +625,8 @@ module.exports = function (CanvasMod) {
     if(t==='imagebar' || (t==='image' && e.fillSrc)){ drawProgress(cv,e,w,h,cx,cy,op); return; }
     if(t==='image'){
       var im=decodePNG(e.src);
-      if(im){ if(ang) blendScaledRot(cv, im.data, im.w, im.h, cx, cy, w, h, op, ang);
-        else blendScaled(cv, im.data, im.w, im.h, cx-w/2, cy-h/2, w, h, op); }
+      if(im){ if(ang) blendScaledRot(cv, im.data, im.w, im.h, cx, cy, w, h, op, ang, im.dw!=null?im:null);
+        else blendIm(cv, im, cx-w/2, cy-h/2, w, h, op); }
       else placeholder(cv, cx-w/2, cy-h/2, w, h);
       return;
     }
@@ -1284,7 +1318,7 @@ module.exports = function (CanvasMod) {
     _tmpA=null; _tmpB=null; _tmpC=null;
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
-  function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.w*im.h; } } return { n:n, mb:Math.round(px*4/1048576) }; }
+  function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+    drawLeaf: drawLayer, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

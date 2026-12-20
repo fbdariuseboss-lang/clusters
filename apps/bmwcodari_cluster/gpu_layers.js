@@ -435,6 +435,7 @@ function createGpu(R, design, opts) {
     if (p.text) return prepText(p);
     if (p.bar) return prepBar(p);
     var n = p.leaf, im = R.decodePNG(n.src);
+    if (im && R.fullImage) im = R.fullImage(im);   // imaginile sunt pastrate decupate; aici avem nevoie de cea plina
     if (!im || !im._ob || im._ob.empty) { p.dead = true; return; }
     var w = n.width || 100, h = n.height || 100, sx = w / im.w, sy = h / im.h, ob = im._ob;
     var x0 = ob.x0 - 1, y0 = ob.y0 - 1, cw = ob.x1 - ob.x0 + 2, ch = ob.y1 - ob.y0 + 2;   // 1px transparent in jur
