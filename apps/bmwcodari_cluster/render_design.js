@@ -169,12 +169,12 @@ module.exports = function (CanvasMod) {
   }
 
   /* ---- fonturi: mapare familii configurator -> familii coapte in kit ---- */
-  function fontKey(f){ f=String(f||'').toLowerCase(); var h=f.split(' \u2014 ')[0].trim(); var m={'label':'label','bold':'bold','numeric':'num','gear':'gear','light':'light','bmw m':'bmwm','orbitron':'orbitron','michroma':'michroma','outfit':'outfit','barlow condensed':'barlowcond','dseg7':'dseg7','square 721':'square721'}; return m[h]||m[f]||f; }
+  function fontKey(f){ f=String(f||'').toLowerCase(); var h=f.split(' \u2014 ')[0].trim(); var m={'label':'label','bold':'bold','numeric':'num','gear':'gear','light':'light','bmw m':'bmwm','orbitron':'orbitron','michroma':'michroma','outfit':'outfit','barlow condensed':'barlowcond','dseg7':'dseg7','square 721':'square721','gear-displays m':'gear_m','gear displays m':'gear_m','gear_m':'gear_m'}; return m[h]||m[f]||f; }
   function famOf(e){
     var f=fontKey(e.font);
     /* fonturi REALE din headunit alese explicit in configurator -> le folosim direct */
     if(f==='label'||f==='bold'||f==='num'||f==='gear'||f==='light'||f==='cjk'
-      ||f==='square721'||f==='bmwm'||f==='orbitron'||f==='michroma'||f==='outfit'||f==='barlowcond'||f==='dseg7') return f;
+      ||f==='gear_m'||f==='square721'||f==='bmwm'||f==='orbitron'||f==='michroma'||f==='outfit'||f==='barlowcond'||f==='dseg7') return f;
     if(/\bgear\b/.test(f)) return 'gear';
     if(/thin|light|subtire/.test(f)) return 'light';
     /* mapare compatibilitate pentru borduri vechi (nume de fonturi web) */
