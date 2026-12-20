@@ -201,6 +201,7 @@ function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) r
 /* un strat poate merge pe GPU: imagine care se ROTESTE, fara alte animatii care i-ar schimba forma */
 function candidate(n) {
   if (!n || n.type !== 'image' || !n.src || n.visible === false) return false;
+  if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;   // progress / overlay de culoare: doar pe calea CPU (motorul le randeaza)
   var b = n.bindings || [], hasRot = false, i;
   for (i = 0; i < b.length; i++) {
     if (b[i].prop === 'rotation') hasRot = true;
@@ -470,9 +471,15 @@ function createGpu(R, design, opts) {
     p.occ = null; p.baseA = null;
   }
 
-  G.step = function () {
+  G.step = function (deadline) {
     if (next >= pieces.length) return true;
-    var t = Date.now(), p = pieces[next++];
+    var t = Date.now(), p = pieces[next];
+    /* imaginile pieselor se decodeaza pe bucati (R.pngDecodeStep), ca un singur pas sa nu blocheze bucla */
+    if (deadline && R.pngDecodeStep && !p.text && !p.bar && p.leaf && p.leaf.src) {
+      if (!R.pngDecodeStep(p.leaf.src, deadline, true)) { G.prepMs += Date.now() - t; return false; }
+      if (p.base && p.base.src && !R.pngDecodeStep(p.base.src, deadline, true)) { G.prepMs += Date.now() - t; return false; }
+    }
+    next++;
     try { prepPiece(p); } catch (e) { p.dead = true; log('gpu prep "' + p.name + '": ' + (e && e.message || e)); }
     if (p.text && p.dead) { var hi = G.hide.indexOf(p.leaf); if (hi >= 0) G.hide.splice(hi, 1); pieces.splice(pieces.indexOf(p), 1); next--; log('gpu text "' + p.name + '" ramane pe CPU'); }
     G.prepMs += Date.now() - t;
@@ -514,8 +521,20 @@ function createGpu(R, design, opts) {
     if (p.occ && (p.base || omax >= 40)) { for (k = 0; k < n; k++) if (p.occ[k]) { m[k] = Math.round(m[k] * (255 - p.occ[k]) / 255); used = true; } }
     var holes = (design.cutouts || []).slice();
     if (design._stripTop != null) holes.push({ x: 0, y: design._stripTop, w: W, h: H - design._stripTop });
+    var cov = null;
     holes.forEach(function (r) {
       if (!r) return;
+      if (r.shape && r.shape !== 'rect' && R.cutCoverRow) {   // decupaj in forma (elipsa / rotunjit / poligon): acoperire pe rand, margini netezite
+        var bd = R.cutBounds(r), sx0 = Math.max(0, Math.floor(bd.x) - q.x), sx1 = Math.min(q.w, Math.ceil(bd.x + bd.w) - q.x);
+        var sy0 = Math.max(0, Math.floor(bd.y) - q.y), sy1 = Math.min(q.h, Math.ceil(bd.y + bd.h) - q.y);
+        if (sx1 <= sx0 || sy1 <= sy0) return;
+        if (!cov || cov.length < sx1 - sx0) cov = new Float32Array(q.w);
+        for (y = sy0; y < sy1; y++) {
+          R.cutCoverRow(r, q.y + y, q.x + sx0, q.x + sx1, cov);
+          for (x = sx0; x < sx1; x++) { var cv0 = cov[x - sx0]; if (cv0 > 0) { m[y * q.w + x] = Math.round(m[y * q.w + x] * (1 - cv0)); used = true; } }
+        }
+        return;
+      }
       var x0 = Math.max(0, Math.round(r.x) - q.x), y0 = Math.max(0, Math.round(r.y) - q.y);
       var x1 = Math.min(q.w, Math.round(r.x + r.w) - q.x), y1 = Math.min(q.h, Math.round(r.y + r.h) - q.y);
       for (y = y0; y < y1; y++) for (x = x0; x < x1; x++) { m[y * q.w + x] = 0; used = true; }

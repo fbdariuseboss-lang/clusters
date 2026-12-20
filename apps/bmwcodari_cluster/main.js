@@ -34,7 +34,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.62)');
+DBG('main.js incarcat (v0.4.69)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -129,10 +129,10 @@ function startEngine(ctx){
       for(var i=0;i<list.length;i++) if(engine.thumbs[list[i].id]===undefined){ b=list[i]; break; }
       if(!b){ if(thumbR){ thumbR=null; } return; }
       thumbR=thumbR||makeRenderer(CanvasMod);
-      job={ b:b, cv:new CanvasMod.Canvas(W,H), st:{ staticCache:true, freeStatic:true } };
+      job={ b:b, cv:new CanvasMod.Canvas(W,H), st:{ staticCache:true, freeStatic:true, asyncDecode:true } };
     }
     try {
-      if(!thumbR.prepareIncremental(job.cv, job.b, Object.assign({}, THUMB_SIG, { widget:(job.b===engine.curDesign?widgetState():0) }), job.st, 60)) return;
+      if(!thumbR.prepareIncremental(job.cv, job.b, Object.assign({}, THUMB_SIG, { widget:(job.b===engine.curDesign?widgetState():0) }), job.st, 25)) return;
       var out=new Uint8Array(TW*TH*4), s=job.cv.d, f=W/TW;
       for(var y=0;y<TH;y++) for(var x=0;x<TW;x++){ var o=(y*TW+x)*4, i0=((y*f)*W+x*f)*4, i1=i0+2*4, i2=i0+2*W*4, i3=i2+2*4;
         for(var k=0;k<3;k++) out[o+k]=(s[i0+k]+s[i1+k]+s[i2+k]+s[i3+k])>>2; out[o+3]=255; }
@@ -185,7 +185,17 @@ function startEngine(ctx){
       else if(!gbProg && r){ gbProg=r.p; gbProgFrom=r.from; }
     } catch(e){}
   }
-  var ext = { ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1, uTemp:'c', uSpeed:'kmh', uDist:'km', uPower:'hp', unitsRaw:'' };
+  function progOf(raw){
+    if(raw==null) return undefined;
+    if(typeof raw==='number') return raw===1?'S' : raw===2?'M' : raw===0?'D' : undefined;
+    var x=String(raw).trim().toUpperCase();
+    if(/^\d+$/.test(x)) return x==='1'?'S' : x==='2'?'M' : x==='0'?'D' : undefined;
+    if(/^S($|_|-)/.test(x) || /SPORT/.test(x)) return 'S';
+    if(/^M($|_|-)/.test(x) || /MANU|TIPT/.test(x)) return 'M';
+    if(/^D($|_|-)/.test(x) || /DRIVE|AUTO/.test(x)) return 'D';
+    return undefined;
+  }
+  var ext = { mProg:null, mProgRaw:'-', mProgAt:0, ambient:null, fuelL:null, rangeKm:null, driveFes:null, driveM:null, fesWorks:false, tempUnit:1, uTemp:'c', uSpeed:'kmh', uDist:'km', uPower:'hp', unitsRaw:'' };
   /* UNITATI din headunit (Vehicle.statusNewCurrentUnitsStatusExt): 1 = metric/C, 2 = F / mph / mile (ca in hud.js: TEMP_UNITS {1:C,2:F}); si nume text (FAHRENHEIT, MILES...) */
   function parseUnits(v){
     if(!v||typeof v!=='object') return;
@@ -207,6 +217,16 @@ function startEngine(ctx){
     } },
     'de.bmw.infotainment.misc.MDrive': { 'controlDisplayMSystems': function(v){   // masini M: modul din M Setup
       var idx=mDriveIdxOf(v); if(idx!=null) ext.driveM=idx;
+    },
+    /* PROGRAMUL CUTIEI (S / M / D) exact cum il arata bordul BMW: MDrive.dataDisplayGearbox.displayProgramGearbox
+       (aceeasi sursa ca in bimmer-lab hud.js). Valori: S_MINUS_PROGRAMM, M_MINUS_PROGRAMM, D... sau 0/1/2. */
+    'dataDisplayGearbox': function(v){
+      var raw=(v && typeof v==='object') ? v.displayProgramGearbox : v;
+      var p=progOf(raw);
+      var js; try { js=JSON.stringify(v); } catch(e){ js=String(v); }
+      ext.mProgRaw=(js&&js.length>140)?js.slice(0,140):js; ext.mProgAt=Date.now();
+      if(p!==undefined){ if(ext.mProg!==p) diagAdd('cutie program: '+(ext.mProg||'-')+' -> '+p+' (raw '+JSON.stringify(raw)+')'); ext.mProg=p; }
+      else if(gbSeen['mp'+js]===undefined){ gbSeen['mp'+js]=1; diagAdd('cutie program NECUNOSCUT: '+ext.mProgRaw); }
     } },
     'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ parseUnits(v); }, '$pollMs':10000 }
   };
@@ -222,7 +242,6 @@ function startEngine(ctx){
     function ov(key, allowed, auto){ var v='auto'; try { v=(ctx.settings&&ctx.settings.get&&ctx.settings.get(key))||'auto'; } catch(e){} return allowed.indexOf(v)>=0 ? v : auto; }
     return { speed:ov('unit_speed',['kmh','mph'],ext.uSpeed), temp:ov('unit_temp',['c','f'],ext.uTemp), power:ov('unit_power',['hp','kw'],ext.uPower), dist:ov('unit_dist',['km','mi'],ext.uDist) };
   }
-  function sSportOn(){ try { return (ctx.settings&&ctx.settings.get&&ctx.settings.get('gear_s_sport'))!=='off'; } catch(e){ return true; } }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
@@ -237,10 +256,9 @@ function startEngine(ctx){
                  : (ext.driveM!=null) ? ext.driveM
                  : (ext.driveFes!=null ? ext.driveFes : 0);
     // %gear_mode%: litera selectorului P/R/N/D/S/M (cod GEAR_MODE: D0 S1 N2 R3 M4 P5)
-    var stg=d.stage, prog, pr=(d.program==='M'||d.program==='S')?d.program:(gbProg||'D');
+    var stg=d.stage, prog, pr=(ext.mProg==='M'||ext.mProg==='S')?ext.mProg:((d.program==='M'||d.program==='S')?d.program:(gbProg||'D'));
     if(stg==='P') prog=5; else if(stg==='R') prog=3; else if(stg==='N') prog=2;
     else if(pr==='M') prog=4; else if(pr==='S') prog=1;
-    else if(sSportOn() && (driveIdx===5||driveIdx===6)) prog=1;   // masina nu trimite S/M pe SOME/IP: S cand modul de condus e SPORT / SPORT+ (setare)
     else prog=0;   // D sau mers inainte
     var gn=gearNum(d);
     // %gear_number%: treapta efectiva 1..8 DOAR cand mergi inainte; gol (0) in P / R / N
@@ -294,7 +312,7 @@ function startEngine(ctx){
   var curQuant = quantOn() ? QUANT_FLUID : null;
   // "fluid" = cuantizare + fundal static cache (castig mare pe borduri cu imagini, ~0.2% diferenta pe varful acului);
   // "exact" = nimic din astea -> identic la pixel cu randarea completa, dar mai lent.
-  function newIncr(){ var s={}; if(curQuant){ s.quant=curQuant; s.staticCache=true; s.freeStatic=true; } return s; }   // freeStatic: elibereaza fundalurile mari din memorie dupa ce sunt coapte (anti-OOM)
+  function newIncr(){ var s={ asyncDecode:true }; if(curQuant){ s.quant=curQuant; s.staticCache=true; s.freeStatic=true; } return s; }   // freeStatic: elibereaza fundalurile mari din memorie dupa ce sunt coapte (anti-OOM)
   var incrState=newIncr(), lastKey='', fullIn=0;
   // telemetrie lag: separa timpul de RANDARE (CPU) de cel de TRIMITERE (socket spre cluster) ca sa
   // stim daca lag-ul e din desen sau din retea. bytes = cati octeti am impins (banda).
@@ -391,10 +409,10 @@ function startEngine(ctx){
             if(gpu){ incrState.hide=gpu.hide; incrState.onStatic=gpu.onStatic; DBG('gpu: '+gpu.pieces.length+' piese pe GPU'); }
           }
         }
-        if(gpu && !gpu.step()){ ST.skips++; return; }   // sursele pieselor, cate una pe pas
+        if(gpu && !gpu.step(Date.now()+25)){ ST.skips++; return; }   // sursele pieselor, cate una pe pas
         var pdone=false;
         var tPrep=Date.now();
-        try { pdone = R.prepareIncremental(cv, engine.curDesign, sig, incrState, 90); }
+        try { pdone = R.prepareIncremental(cv, engine.curDesign, sig, incrState, 25); }
         catch(e){ DBG('prep: '+(e&&e.message||e)); gpuReset(); gpuTried=true; incrState=newIncr(); incrState.staticCache=false; incrState._firstPush=false; }
         opTime('pregatire', Date.now()-tPrep);
         if(!pdone){ ST.skips++; return; }   // inca se pregateste
@@ -465,7 +483,8 @@ function startEngine(ctx){
     var interval = Math.max(1, Math.round(1000/f));
     (function loop(){
       try { renderNow(); } catch(e){ try{ log.warn('loop: '+(e&&e.message||e)); }catch(_){}; }
-      renderTimer = setTimeout(loop, interval);
+      /* cat se incarca un bord: pauza scurta intre bucati (bucla respira, dar incarcarea nu mai e legata de FPS) */
+      renderTimer = setTimeout(loop, (engine.preparing && engine.preparing()) ? 10 : interval);
     })();
     DBG('FPS = ' + f + ' (bucla auto-ritmata)');
   }
@@ -705,6 +724,7 @@ function startEngine(ctx){
       (engine.gearCandidates||[]).forEach(function(c){ L.push('  CUTIE? '+c); });
       (engine.bcCandidates||[]).forEach(function(c){ L.push('  BC? '+c); });
       L.push('GEAR campuri: gb='+gbRaw.gb+' | pt='+gbRaw.pt+' | S/M gasit='+(gbProg?gbProg+' ('+gbProgFrom+')':'nimic'));
+      L.push('CUTIE MDrive.dataDisplayGearbox: program='+(ext.mProg||'nu a venit')+' | brut='+ext.mProgRaw+(ext.mProgAt?' | acum '+Math.round((Date.now()-ext.mProgAt)/1000)+'s':''));
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('PUTERE: kW='+fmt(sig.putere,1)+' = '+fmt(sig.putere*1.35962,0)+'CP | cuplu='+fmt(sig.cuplu,0)+'Nm la rpm='+sig.turatie+' | max '+fmt(sig.putere_max*1.35962,0)+'CP / '+fmt(sig.cuplu_max,0)+'Nm (Setari hp/nm)');
       L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
