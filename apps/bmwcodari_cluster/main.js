@@ -79,7 +79,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.74)');
+DBG('main.js incarcat (v0.4.75)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -756,7 +756,34 @@ function startEngine(ctx){
   engine.logState = engine.logState || { sending:false, code:null, status:'', at:0 };
   function genCode(){ var s='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', c=''; for(var i=0;i<6;i++) c+=s.charAt(Math.floor(Math.random()*s.length)); return c; }
   function fmt(n,d){ return (typeof n==='number' && isFinite(n)) ? n.toFixed(d==null?0:d) : '?'; }
+  /* parametri din catalog fara zgomot (coduri de eroare, pini, enumuri DTC...) si cu cei utili primii */
+  function goodPar(){
+    var bad=/Dtc|PortPin|ErrorCode|IdEnv|DriveState|InputParams|Backlight|\.items\.|Wrapper|Softkey|Seat|Mirror|Window|Roof/i,
+        top=/consum|verbrauch|fuel|kraftstoff|range|reichweite|energy|energie|odometer|mileage|average|durchschnitt|tire|reifen|pressure|outsidetemp|oil|torque|batt|charge|soc|trip/i;
+    var all=(SCAN.par||[]).filter(function(p){ return !bad.test(p); });
+    return all.filter(function(p){ return top.test(p); }).concat(all.filter(function(p){ return !top.test(p); }));
+  }
+  /* RAPORTUL SCURT (cel de pe ecran, ~3-4 pagini): doar ce conteaza. Varianta completa (tot ce era inainte) pleaca atasata la "Trimite" si ramane in engine.logFull */
+  var KEEP=/^(bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
   function buildReport(code){
+    var full=buildFullReport(code); engine.logFull=full;
+    var src=full.split('\n'), out=[], i, n=0;
+    for(i=0;i<src.length;i++){ var ln=src[i]; if(ln.indexOf('=== ULTIMELE EVENIMENTE')===0) break;   // jurnalul intern il tratam separat mai jos
+      if(KEEP.test(ln)){ if(/^  P /.test(ln)) continue; out.push(ln); } }
+    var gp=[]; try { gp=goodPar(); } catch(e){}
+    gp.slice(0,12).forEach(function(p){ out.push('  P '+p); });
+    // cele mai grele 3 secunde din istoric (lagul la accelerari)
+    var worst=HIST.slice().filter(function(h){ return h.lag>100; }).sort(function(a,b){ return b.lag-a.lag; }).slice(0,3);
+    if(worst.length){ out.push('=== LAG: cele mai grele secunde (acum-Xs): ');
+      worst.forEach(function(h){ out.push(' acum '+(((Date.now()-h.t)/1000)|0)+'s: lag='+h.lag+'ms rpm='+(h.rpm==null?'-':Math.round(h.rpm))+' v='+(h.spd==null?'-':Math.round(h.spd))+' cpu='+h.cpu+'% cadre='+h.fr); }); }
+    if(BLK.length){ out.push('=== BLOCAJE >250ms:'); BLK.slice(-3).forEach(function(b){ out.push(' acum '+(((Date.now()-b.t)/1000)|0)+'s: '+b.ms+'ms op='+b.op); }); }
+    else out.push('BLOCAJE >250ms: niciunul');
+    out.push('=== ULTIMELE EVENIMENTE');
+    DIAG_LINES.slice(-6).forEach(function(x){ out.push(String(x).slice(0,120)); });
+    out.push('(raport scurt; cel complet pleaca atasat la TRIMITE)');
+    return out.join('\n');
+  }
+  function buildFullReport(code){
     var S=ST, el=Math.max(0.001,(Date.now()-S.since)/1000);
     var sig=null; try { sig=buildSig(car?car.data():{demo:false}); } catch(e){}
     var d=engine.curDesign, D='?';
@@ -771,7 +798,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.62');
+    L.push('bmwcodari loguri '+code+'  v0.4.75');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -812,7 +839,7 @@ function startEngine(ctx){
         SCAN.tops.slice(0,14).forEach(function(t){ L.push('  TOP '+t.slice(0,150)); });
         SCAN.apps.slice(0,6).forEach(function(t){ L.push('  APPS '+t.slice(0,170)); });
         L.push('  lista completa: /tmp/bmwcodari_scan.txt'); }
-      if(SCAN.par.length){ L.push('PARAMETRI catalog ('+SCAN.par.length+', lista completa /tmp/bmwcodari_catalog.txt):'); for(var pi=0;pi<SCAN.par.length&&pi<30;pi++) L.push('  P '+SCAN.par[pi]); }
+      if(SCAN.par.length){ var gp=goodPar(); L.push('PARAMETRI utili catalog ('+gp.length+' din '+SCAN.par.length+'; lista completa in fisierul trimis):'); for(var pi=0;pi<gp.length&&pi<40;pi++) L.push('  P '+gp[pi]); }
       try { if(gpu && gpu.stepMax!=null) L.push('INCARCARE GPU: pas maxim='+gpu.stepMax+'ms ('+(gpu.stepWho||'?')+') | total pregatire='+Math.round(gpu.prepMs||0)+'ms'); } catch(e){}
       L.push('CUTIE MDrive.dataDisplayGearbox: program='+(ext.mProg||'nu a venit')+' | brut='+ext.mProgRaw+(ext.mProgAt?' | acum '+Math.round((Date.now()-ext.mProgAt)/1000)+'s':''));
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
@@ -905,7 +932,7 @@ function startEngine(ctx){
       var path='/bmwcodari-'+code, zlib=require('zlib'), jobs=[], okN=0, errs=[];
       var head=String(body).split('\n'); var sum='', i=0; while(i<head.length && (sum+head[i]+'\n').length<3400){ sum+=head[i]+'\n'; i++; }
       jobs.push({ name:'mesaj', buf:Buffer.from(sum,'utf8'), h:{ 'Content-Type':'text/plain; charset=utf-8', 'Title':'bmwcodari loguri '+code } });
-      jobs.push({ name:'raport complet', buf:Buffer.from(String(body),'utf8'), h:{ 'Content-Type':'text/plain; charset=utf-8', 'Filename':'raport-'+code+'.txt', 'Title':'raport complet '+code } });
+      jobs.push({ name:'raport complet', buf:Buffer.from(String(engine.logFull||body),'utf8'), h:{ 'Content-Type':'text/plain; charset=utf-8', 'Filename':'raport-'+code+'.txt', 'Title':'raport complet '+code } });
       var pending=['/tmp/bmwcodari_scan.txt','/tmp/bmwcodari_catalog.txt','/tmp/bmwcodari_boot.log'], extra=0;
       function addFiles(next){
         if(!pending.length) return next();
