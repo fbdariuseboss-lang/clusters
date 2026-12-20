@@ -79,7 +79,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.73)');
+DBG('main.js incarcat (v0.4.74)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -840,6 +840,7 @@ function startEngine(ctx){
     L.push('HIB candidati din catalog: '+(engine.hibCandidates||[]).length+(engine.catInfo&&!(engine.hibCandidates||[]).length?' ('+engine.catInfo+')':''));
     (engine.hibCandidates||[]).forEach(function(c){ L.push('HIB? '+c); });
     if(CRASHNOTE) L.push('!!! '+CRASHNOTE);
+    if(engine.netInfo) L.push('RETEA: '+engine.netInfo);
     try { var bl=fs.readFileSync('/tmp/bmwcodari_boot.log','utf8').split('\n').filter(function(x){ return /UNCAUGHT|REJECT|FATAL/.test(x); }).slice(-3); bl.forEach(function(x){ L.push('!!! '+x.slice(0,150)); }); } catch(e){}
     L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm'].map(function(k){ return k+'='+get(k); }).join(' '));
     try { L.push('proces: uptime='+Math.round(process.uptime())+'s cpu_user='+Math.round(process.cpuUsage().user/1000)+'ms cpu_sys='+Math.round(process.cpuUsage().system/1000)+'ms'); } catch(e){}
@@ -857,28 +858,72 @@ function startEngine(ctx){
     engine.logState = { sending:false, code:code, status:'Fotografiaza ecranul si trimite-mi poza:', at:Date.now() };
     engine.logPage = 0;
   };
+  /* TRIMITERE LOGURI (refacuta): inainte era o singura cerere cu raportul taiat la 3800 caractere, fara retry, iar daca
+     reteaua nu raspundea ramanea "Se trimite..." sau arata o eroare fara cauza. Acum:
+       - proba de retea (DNS) -> se vede in raport si pe ecran DE CE nu merge (DNS / timeout / HTTP / certificat)
+       - mesaj scurt (primele linii) + raportul COMPLET ca fisier atasat + scan/catalog/jurnal de boot comprimate (gzip)
+       - fiecare cerere are timer TOTAL (nu doar idle), 3 incercari cu pauza, si nu poate bloca bucla (totul asincron)
+       - nimic nu contine VIN sau date personale (raportul e acelasi ca cel de pe ecran) */
+  var NTFY_HOST='ntfy.sh';
+  function errTxt(e){ var c=e&&e.code?String(e.code)+' ':''; return c+String((e&&e.message)||e).slice(0,60); }
+  function ntfyPost(path, buf, headers, cb){
+    var done=false, req=null, timer=null;
+    function fin(err){ if(done) return; done=true; try{ clearTimeout(timer); }catch(e){} if(err){ try{ if(req) req.abort(); }catch(e){} } cb(err||null); }
+    try {
+      var mod=global.__NTFY_MOD||require('https'), h={ 'User-Agent':'bmwcodari-cluster', 'Content-Length':buf.length }, k;
+      for(k in headers) h[k]=headers[k];
+      var opt={ hostname:global.__NTFY_HOST||NTFY_HOST, path:path, method:'POST', headers:h };
+      if(global.__NTFY_PORT) opt.port=global.__NTFY_PORT;
+      if(global.__NTFY_INSECURE) opt.rejectUnauthorized=false;
+      req=mod.request(opt, function(res){
+        var ch=[]; res.on('data', function(d){ if(ch.length<4) ch.push(d); });
+        res.on('end', function(){ if(res.statusCode>=200 && res.statusCode<300) fin(null); else fin(new Error('HTTP '+res.statusCode+' '+Buffer.concat(ch).toString('utf8').replace(/\s+/g,' ').slice(0,60))); });
+        res.on('error', function(e){ fin(e); }); });
+      req.on('error', function(e){ fin(e); });
+      timer=setTimeout(function(){ fin(new Error('timeout (>'+(buf.length>20000?30:15)+'s)')); }, buf.length>20000?30000:15000);
+      req.write(buf); req.end();
+    } catch(e){ fin(e); }
+  }
+  function ntfyRetry(path, buf, headers, tries, cb){
+    ntfyPost(path, buf, headers, function(err){ if(!err || tries<=1) return cb(err); var t=setTimeout(function(){ ntfyRetry(path, buf, headers, tries-1, cb); }, 1500); if(t.unref) t.unref(); }); }
+  function netProbe(cb){
+    var dns=require('dns'), hosts=[global.__NTFY_HOST||NTFY_HOST, 'raw.githubusercontent.com'], out=[], left=hosts.length;
+    hosts.forEach(function(h){ var done=false;
+      function end(txt){ if(done) return; done=true; out.push(h+': '+txt); if(--left===0) cb(out.join(' | ')); }
+      var t=setTimeout(function(){ end('DNS timeout'); }, 4000); if(t.unref) t.unref();
+      try { dns.lookup(h, function(err){ clearTimeout(t); end(err?('DNS '+(err.code||'eroare')):'DNS ok'); }); } catch(e){ clearTimeout(t); end('DNS exceptie'); } }); }
   engine.sendLogs = function(){
     if(engine.logState.sending) return;
     var code=genCode();
-    engine.logState={ sending:true, code:null, status:'Se trimite...', at:Date.now() };
+    engine.logState={ sending:true, code:null, status:'Verific reteaua...', at:Date.now() };
     DBG('trimit loguri -> cod '+code);
-    var body=buildReport(code);
-    engine.logReport = body;   // mereu pe ecran ca fallback (poza), indiferent de retea
-    if(global.__NO_LIVE){ engine.logState={ sending:false, code:code, status:'(test) netrimis', at:Date.now() }; return; }  // teste: fara retea
-    try {
-      var https=require('https');
-      var data=Buffer.from(String(body).slice(0,3800),'utf8');
-      var req=https.request({ hostname:'ntfy.sh', path:'/bmwcodari-'+code, method:'POST',
-        headers:{ 'Content-Type':'text/plain; charset=utf-8', 'Content-Length':data.length,
-          'Title':'bmwcodari loguri '+code, 'User-Agent':'bmwcodari-cluster' } },
-        function(res){ res.resume(); res.on('end', function(){
-          if(res.statusCode===200) engine.logState={ sending:false, code:code, status:'Trimis! Spune-i codul.', at:Date.now() };
-          else engine.logState={ sending:false, code:null, status:'Eroare HTTP '+res.statusCode, at:Date.now() };
-        }); });
-      req.on('error', function(e){ engine.logState={ sending:false, code:null, status:'Reteaua masinii nu ajunge la ntfy. Fotografiaza ecranul de mai jos si trimite-mi poza:', at:Date.now() }; });
-      req.setTimeout(10000, function(){ try{req.destroy();}catch(e){} });
-      req.write(data); req.end();
-    } catch(e){ engine.logState={ sending:false, code:null, status:'Eroare: '+(e&&e.message||e), at:Date.now() }; }
+    function st(txt, sending, c){ engine.logState={ sending:!!sending, code:c||null, status:txt, at:Date.now() }; }
+    if(global.__NO_LIVE){ engine.logReport=buildReport(code); st('(test) netrimis', false, code); return; }
+    netProbe(function(info){
+      engine.netInfo=info;
+      var body=buildReport(code); engine.logReport=body;   // mereu si pe ecran, pentru poza
+      var path='/bmwcodari-'+code, zlib=require('zlib'), jobs=[], okN=0, errs=[];
+      var head=String(body).split('\n'); var sum='', i=0; while(i<head.length && (sum+head[i]+'\n').length<3400){ sum+=head[i]+'\n'; i++; }
+      jobs.push({ name:'mesaj', buf:Buffer.from(sum,'utf8'), h:{ 'Content-Type':'text/plain; charset=utf-8', 'Title':'bmwcodari loguri '+code } });
+      jobs.push({ name:'raport complet', buf:Buffer.from(String(body),'utf8'), h:{ 'Content-Type':'text/plain; charset=utf-8', 'Filename':'raport-'+code+'.txt', 'Title':'raport complet '+code } });
+      var pending=['/tmp/bmwcodari_scan.txt','/tmp/bmwcodari_catalog.txt','/tmp/bmwcodari_boot.log'], extra=0;
+      function addFiles(next){
+        if(!pending.length) return next();
+        var p=pending.shift(), base=p.split('/').pop();
+        fs.readFile(p, function(err, d){ if(err || !d || !d.length) return addFiles(next);
+          if(d.length>4000000) d=d.slice(d.length-4000000);
+          zlib.gzip(d, function(e2, z){ if(!e2 && z){ jobs.push({ name:base, buf:z, h:{ 'Content-Type':'application/gzip', 'Filename':base+'.gz', 'Title':base+' '+code } }); extra++; } addFiles(next); }); }); }
+      function run(k){
+        if(k>=jobs.length){
+          if(okN>0) st('Trimis '+okN+'/'+jobs.length+(errs.length?' (esuat: '+errs.join('; ')+')':'')+'. Spune-i codul.', false, code);
+          else st('NU s-a trimis: '+(errs[0]||'?')+' | Fotografiaza ecranul si trimite-mi poza:', false, null);
+          return; }
+        st('Se trimite '+(k+1)+'/'+jobs.length+' ('+jobs[k].name+')...', true);
+        ntfyRetry(path, jobs[k].buf, jobs[k].h, 3, function(err){ if(err) errs.push(jobs[k].name+': '+errTxt(err)); else okN++;
+          if(err && k===0){ errs=[errTxt(err)+' ['+info+']']; return run(jobs.length); }   // nici mesajul scurt nu a plecat -> reteaua nu merge, nu mai insistam
+          run(k+1); }); }
+      addFiles(function(){ run(0); });
+    });
   };
 
   try {
