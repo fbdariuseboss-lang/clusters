@@ -630,7 +630,7 @@ module.exports = function (CanvasMod) {
       else placeholder(cv, cx-w/2, cy-h/2, w, h);
       return;
     }
-    if(t==='map'){ drawMap(cv,cx-w/2,cy-h/2,w,h,e,sig); return; }
+    if(t==='map'){ drawMap(cv,e,sig); return; }
     if(t==='mbar'){ drawMbar(cv,sig,e,op); return; }
 
     /* ---- forme ---- */
@@ -673,42 +673,56 @@ module.exports = function (CanvasMod) {
   function offset(cx,cy,w,h,ang){ if(!ang) return [cx-w/2,cy-h/2]; var r=rot(-w/2,-h/2,ang); return [cx+r[0],cy+r[1]]; }
   function placeholder(cv,ox,oy,w,h){ cv.strokeRoundRect(ox,oy,w,h,6,2,[42,49,64,255]); }
 
-  /* decupeaza o gaura transparenta in panoul nostru: cluster-render gazduieste
-     harta waze-on-cluster SUB panoul nostru, deci acolo trebuie sa fie strapuns */
-  function punchHole(cv,ox,oy,w,h){
-    var x0=Math.max(cv._cx0||0,Math.round(ox)), y0=Math.max(cv._cy0||0,Math.round(oy));
-    var x1=Math.min(cv._cx1==null?cv.w:cv._cx1,Math.round(ox+w)), y1=Math.min(cv._cy1==null?cv.h:cv._cy1,Math.round(oy+h));
-    var d=cv.d, W2=cv.w;
-    for(var y=y0;y<y1;y++){ var bi=(y*W2+x0)*4; for(var x=x0;x<x1;x++){ d[bi]=0;d[bi+1]=0;d[bi+2]=0;d[bi+3]=0; bi+=4; } }
+  /* HARTA: forma ei este cea din Configurator (dreptunghi cu colturi rotunjite, margini netede).
+     Live -> gaura transparenta de aceeasi forma (cluster-render gazduieste harta telefonului SUB panoul nostru).
+     Pana vine harta -> fond negru opac + placeholderul, ca sa NU se vada navigatia originala BMW. */
+  var MAP_PH='data:image/png;base64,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';
+  /* cat din pixel e in interiorul formei (0..1) */
+  function mapShape(e){
+    var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale, x=e._cx-w/2, y=e._cy-h/2;
+    var r=e.radius!=null&&e.radius!==''?+e.radius:12; r=Math.max(0, Math.min(r||0, w/2, h/2));
+    return { x:x, y:y, w:w, h:h, r:r, cov:function(px,py){
+      var dx=Math.max(x+r-(px+0.5), (px+0.5)-(x+w-r), 0), dy=Math.max(y+r-(py+0.5), (py+0.5)-(y+h-r), 0);
+      if(px+0.5<x||px+0.5>x+w||py+0.5<y||py+0.5>y+h) return 0;
+      if(!dx||!dy) return 1;
+      var c=r+0.5-Math.sqrt(dx*dx+dy*dy); return c<0?0:(c>1?1:c); } };
   }
-  // placeholder "Loading waze ..." - identic cu configuratorul (grila + ruta verde + punct)
-  function drawMapPlaceholder(cv,ox,oy,w,h,e,op){
-    function A(c,a){ return [c[0],c[1],c[2],Math.round((a==null?1:a)*op*255)]; }
-    cv.roundRect(ox,oy,w,h,e.radius||12, A([18,32,43],1));                 // #12202b
-    var gi;
-    for(gi=ox+46; gi<ox+w-1; gi+=46) cv.fillRect(gi,oy,2,h, A([44,198,255],0.14));
-    for(gi=oy+46; gi<oy+h-1; gi+=46) cv.fillRect(ox,gi,w,2, A([44,198,255],0.14));
-    var P=[[0.18,0.82],[0.42,0.52],[0.62,0.55],[0.82,0.2]].map(function(p){ return [ox+w*p[0], oy+h*p[1]]; });
-    for(var i=0;i<P.length-1;i++) cv.line(P[i][0],P[i][1],P[i+1][0],P[i+1][1], 7, A([57,217,138],1));
-    cv.circle(P[0][0],P[0][1], 9, A([44,198,255],1));
-    var t='Loading waze ...', ts=Math.max(18, Math.min(30, (w/t.length)*1.1)), tW;
-    try { tW=cv.textWidth(t, ts, {font:'label'}); } catch(e2){ tW=t.length*ts*0.5; }
-    cv.text(t, ox+w/2-tW/2, oy+h/2+ts*0.35, ts, A([233,238,247],0.8), {literal:true, font:'label'});
+  function clipBox(cv, x, y, w, h){
+    return { x0:Math.max(cv._cx0||0, Math.floor(x)), y0:Math.max(cv._cy0||0, Math.floor(y)),
+             x1:Math.min(cv._cx1==null?cv.w:cv._cx1, Math.ceil(x+w)), y1:Math.min(cv._cy1==null?cv.h:cv._cy1, Math.ceil(y+h)) };
   }
-  function drawMap(cv,ox,oy,w,h,e,sig){
-    var op=(e._op!=null?e._op:1);
-    if(sig && sig._mapLive){
-      // harta Waze live: gaura transparenta ca sa se vada harta gazduita dedesubt
-      punchHole(cv,ox,oy,w,h);
-    } else {
-      // nu e harta live -> placeholder "Loading waze ..." (ca in configurator), NU cutie neagra
-      drawMapPlaceholder(cv,ox,oy,w,h,e,op);
+  /* pixel peste pixel, alfa "drept" (corect si peste gaura transparenta) */
+  function over(d, i, r, g, b, sa){
+    if(sa<=0) return;
+    var da=d[i+3]/255, oa=sa+da*(1-sa), k=da*(1-sa);
+    d[i]=(r*sa+d[i]*k)/oa; d[i+1]=(g*sa+d[i+1]*k)/oa; d[i+2]=(b*sa+d[i+2]*k)/oa; d[i+3]=oa*255;
+  }
+  /* mask = alfa (RGBA) a stratului de baza cand harta e ea insasi clipping mask peste o forma */
+  function drawMap(cv,e,sig,mask){
+    var op=(e._op!=null?e._op:1), sh=mapShape(e), bx=clipBox(cv,sh.x,sh.y,sh.w,sh.h), d=cv.d, W=cv.w, x, y, i, c;
+    var live=!!(sig && sig._mapLive), ph=null, k=0, pw=0, phh=0, px0=0, py0=0;
+    if(!live){
+      var im=decodePNG(MAP_PH); if(im) ph=fullImage(im);
+      if(ph){ k=Math.min(1, sh.w*0.7/ph.w, sh.h*0.7/ph.h); pw=ph.w*k; phh=ph.h*k; px0=sh.x+(sh.w-pw)/2; py0=sh.y+(sh.h-phh)/2; }
     }
-    if(!(sig && sig._mapLive)) cv.strokeRoundRect(ox,oy,w,h,e.radius||12,2, colAlpha(e.color||'#2cc6ff', op*0.55));   // conturul albastru doar la placeholder; harta live nu are contur
+    for(y=bx.y0;y<bx.y1;y++){ for(x=bx.x0;x<bx.x1;x++){
+      c=sh.cov(x,y); i=(y*W+x)*4; if(mask) c*=mask[i+3]/255;
+      if(c<=0) continue;
+      if(live){ d[i+3]=d[i+3]*(1-c); continue; }
+      over(d,i,0,0,0,c*op);
+      if(ph){ var u=(x+0.5-px0)/k-0.5, v=(y+0.5-py0)/k-0.5;
+        if(u>-1 && v>-1 && u<ph.w && v<ph.h){
+          var u0=Math.floor(u), v0=Math.floor(v), fu=u-u0, fv=v-v0, R0=0, G0=0, B0=0, A0=0;
+          for(var q=0;q<4;q++){ var sx=u0+(q&1), sy=v0+(q>>1), wt=((q&1)?fu:1-fu)*((q>>1)?fv:1-fv);
+            if(sx<0||sy<0||sx>=ph.w||sy>=ph.h) continue;
+            var j=(sy*ph.w+sx)*4, a=ph.data[j+3]*wt; R0+=ph.data[j]*a; G0+=ph.data[j+1]*a; B0+=ph.data[j+2]*a; A0+=a; }
+          if(A0>0) over(d,i,R0/A0,G0/A0,B0/A0,(A0/255)*c*op);
+        } }
+    } }
     // numele strazii (din nav BMW) peste harta, daca e disponibil
-    var nm=sig.nume_strada||''; if(nm){
-      cv.roundRect(ox+10,oy+h-40,Math.min(w-20, nm.length*12+24),30, [8,12,18,Math.round(op*200)]);
-      cv.text(nm, ox+22, oy+h-18, 20, [233,238,247,Math.round(op*255)], {literal:true, align:'left', font:'label'});
+    var nm=(sig&&sig.nume_strada)||''; if(nm && !mask){
+      cv.roundRect(sh.x+10,sh.y+sh.h-40,Math.min(sh.w-20, nm.length*12+24),30, [8,12,18,Math.round(op*200)]);
+      cv.text(nm, sh.x+22, sh.y+sh.h-18, 20, [233,238,247,Math.round(op*255)], {literal:true, align:'left', font:'label'});
     }
   }
 
@@ -839,7 +853,36 @@ module.exports = function (CanvasMod) {
     blendOverClipped(cv, _tmpA.d);
     cv._cx0=s0; cv._cy0=s1; cv._cx1=s2; cv._cy1=s3;
   }
-  function drawUnit(cv, sig, unit){ if(unit.length===1) drawLayer(cv, sig, unit[0]); else drawClipRun(cv, sig, unit); }
+  /* clipping care implica harta: cand harta e live baza nu are pixeli (e gaura), deci "source-atop" ar sterge
+     straturile de deasupra (umbre, rame). Masca se ia din FORMA bazei, iar straturile se pun direct peste panou. */
+  function drawMapRun(cv, sig, unit){
+    ensureTmp(cv.w, cv.h);
+    var bb=leafBBox(cv, sig, unit[0]); if(!bb) return;
+    var bx=clipBox(cv, bb.x0-2, bb.y0-2, bb.x1-bb.x0+4, bb.y1-bb.y0+4); if(bx.x1<=bx.x0||bx.y1<=bx.y0) return;
+    var W=cv.w, x, y, i, d=cv.d, M=_tmpA.d, B=_tmpB.d, base=unit[0], sh=null;
+    zeroRectTmp(M, W, bx.x0, bx.y0, bx.x1, bx.y1);
+    if(base.type==='map'){
+      var be=effective(sig, base); sh=mapShape(be);
+      for(y=bx.y0;y<bx.y1;y++) for(x=bx.x0;x<bx.x1;x++) M[(y*W+x)*4+3]=sh.cov(x,y)*255;
+      drawMap(cv, be, sig);
+    } else {
+      _tmpA.clip(bx.x0,bx.y0,bx.x1,bx.y1); drawLayer(_tmpA, sig, base); _tmpA.unclip();
+      for(y=bx.y0;y<bx.y1;y++) for(x=bx.x0;x<bx.x1;x++){ i=(y*W+x)*4; over(d,i,M[i],M[i+1],M[i+2],M[i+3]/255); }
+    }
+    for(var n=1;n<unit.length;n++){
+      var l=unit[n]; if(l.visible===false) continue;
+      var e=effective(sig, l); if(e.visible===false||e._op<=0) continue;
+      if(l.type==='map'){ drawMap(cv, e, sig, M); continue; }
+      zeroRectTmp(B, W, bx.x0, bx.y0, bx.x1, bx.y1);
+      _tmpB.clip(bx.x0,bx.y0,bx.x1,bx.y1); drawLayer(_tmpB, sig, l); _tmpB.unclip();
+      for(y=bx.y0;y<bx.y1;y++) for(x=bx.x0;x<bx.x1;x++){ i=(y*W+x)*4; if(B[i+3] && M[i+3]) over(d,i,B[i],B[i+1],B[i+2],(B[i+3]/255)*(M[i+3]/255)); }
+    }
+  }
+  function drawUnit(cv, sig, unit){
+    if(unit.length===1) return drawLayer(cv, sig, unit[0]);
+    for(var i=0;i<unit.length;i++) if(unit[i].type==='map') return drawMapRun(cv, sig, unit);
+    drawClipRun(cv, sig, unit);
+  }
   function hasClip(root){ var f=false; walk(root||[], function(n){ if(n && n.clip===true) f=true; }); return f; }
   function unitKey(sig, unit, q){ var s=leafKey(sig, unit[0], q); for(var i=1;i<unit.length;i++) s+='#'+leafKey(sig, unit[i], q); return s; }
   function unitBBox(cv, sig, unit){ var o=null;
