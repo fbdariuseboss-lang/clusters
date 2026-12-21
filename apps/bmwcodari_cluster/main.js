@@ -435,7 +435,7 @@ function startEngine(ctx){
       putere: kw, putere_max: hpMax/1.35962, cuplu: torque, cuplu_max: nmMax,
       km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: batteryNow()||0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
-      mod_condus: driveIdx, nume_strada: '', vehicle_traction: (function(){ try { return ctx.settings.get('vehicle_traction')==='4WD' ? '4WD' : '2WD'; } catch(x){ return '2WD'; } })(),
+      mod_condus: driveIdx, nume_strada: '', vehicle_traction: (function(){ try { return ctx.settings.get('vehicle_traction')==='4WD' ? '4' : '2'; } catch(x){ return '2'; } })(),
       _mapLive: !!(mapHosted && waze && waze.up),   // gaura in panou DOAR cand harta chiar se vede; pana atunci placeholder (nu navigatia BMW)
       units: unitsNow(),
       ora: { h: now.getUTCHours(), m: now.getUTCMinutes() }   // getUTC* fiindca `now` e deja UTC+offset

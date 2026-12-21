@@ -83,7 +83,7 @@ module.exports = function (CanvasMod) {
       case '%consum_tip_valoare%': return (sig.consum_med||0).toFixed(1);
       case '%mod_condus%': return DRIVE_MODES[Math.round(sig.mod_condus||0)]||'';
       case '%nume_strada%': return sig.nume_strada||'';
-      case '%tractiune%': return sig.vehicle_traction||'2WD';
+      case '%tractiune%': return sig.vehicle_traction||'2';
       case '%ora%': { var o=sig.ora||{h:0,m:0}; return (''+o.h).replace(/^(\d)$/,'0$1')+':'+(''+o.m).replace(/^(\d)$/,'0$1'); }
       case '%u_viteza%': return uLbl('speed',u.speed);
       case '%u_temp%': return uLbl('temp',u.temp);
