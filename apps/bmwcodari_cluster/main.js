@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.81)');
+DBG('main.js incarcat (v0.4.82)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -176,7 +176,7 @@ function startEngine(ctx){
   var ARM=SEL+'.arm', CRASHNOTE='', safeStart=false;
   /* MOD SIGUR in trepte, tinut minte PE BORD: 0 = normal; 1 = fara placa video (totul pe CPU); 2 = fara GPU + 5 FPS.
      Se urca o treapta dupa fiecare cadere. Se reseteaza la versiune noua. */
-  var SAFEF=SEL+'.safe', APPVER='0.4.81', SAFE={ v:APPVER, b:{} };
+  var SAFEF=SEL+'.safe', APPVER='0.4.82', SAFE={ v:APPVER, b:{} };
   try { var sj=JSON.parse(fs.readFileSync(SAFEF,'utf8')); if(sj && sj.v===APPVER && sj.b) SAFE=sj; } catch(e){}
   function safeLvl(){ return (engine.selectedId && SAFE.b[engine.selectedId]) || 0; }
   /* CUTIE NEAGRA: in fiecare secunda scriem memoria / blocajul / ce facea aplicatia (ultimele 15 s). Platforma omoara
@@ -284,7 +284,9 @@ function startEngine(ctx){
   var extra = {
     'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
     'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ try { ext.rawRange=JSON.stringify(v).slice(0,420); } catch(e){} if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
-    'de.bmw.infotainment.drivingexcitement.FES': { 'statusFESVehicleDynamicSwitchHMI': function(v){
+    'de.bmw.infotainment.drivingexcitement.FES': { 'statusVehicleDynamicEngine': function(v){   // ce arata afisajul sport BMW (% din maxim; 255 = nimic) - doar pentru comparatie in loguri
+      if(!v) return; ext.sportP=v.displaySportEnginePower; ext.sportT=v.displaySportEngineTorque;
+    }, 'statusFESVehicleDynamicSwitchHMI': function(v){
       if(!v) return; var idx=driveIdxOf(v.actualValueModeDrivingExperience); if(idx==null) return;
       ext.driveFes=idx; if(idx!==0) ext.fesWorks=true;   // FES chiar raporteaza (nu e masina M blocata pe Comfort)
     } },
@@ -669,13 +671,15 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.81'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.82'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
-    if(Flight) L.push(Flight.memText());
+    if(Flight){ L.push(Flight.memText()); try { L=L.concat(Flight.cgDetail()); } catch(e){} }
+    var tq=(d&&typeof d.torque==='number')?d.torque:null, pkw=tq==null?null:Math.max(0,tq*(d.rpm||0)/9549);
+    L.push('putere: cuplu la arbore='+(tq==null?'-':Math.round(tq))+'Nm -> '+(pkw==null?'-':Math.round(pkw*1.35962)+'hp / '+Math.round(pkw)+'kw')+' | afisaj sport BMW: putere='+(ext.sportP==null?'-':ext.sportP)+'% cuplu='+(ext.sportT==null?'-':ext.sportT)+'%');
     L.push('masina: rpm='+(d?Math.round(d.rpm||0):'-')+' viteza='+(d?Math.round(d.speed||0):'-')+' mod='+driveIdxNow()+' treapta='+(d?(d.stage||'')+(d.gear||''):'-')+' | lag='+(h.lag||0)+'ms (max 30s '+lagMax+') cpu='+(h.cpu||0)+'%');
-    BB.slice(-5).forEach(function(x){ L.push(x); });
-    EV.slice(-5).forEach(function(x){ L.push('ev '+x); });
+    BB.slice(-3).forEach(function(x){ L.push(x); });
+    EV.slice(-3).forEach(function(x){ L.push('ev '+x); });
     return L;
   };
   function histTick(now){
@@ -848,7 +852,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.81');
+    L.push('bmwcodari loguri '+code+'  v0.4.82');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');

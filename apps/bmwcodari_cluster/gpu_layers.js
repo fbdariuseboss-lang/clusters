@@ -242,6 +242,17 @@ function candidate(n) {
   return true;
 }
 
+/* highlight "clip" prins de o bara M (se muta cu linia alba): pe CPU inseamna sute de mii de pixeli recompusi la
+   fiecare schimbare; pe GPU trimitem doar pozitia noua */
+function followCandidate(n) {
+  if (!n || n.type !== 'image' || !n.src || n.visible === false || !n.clip || !n.attachTo) return false;
+  if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;
+  var b = n.bindings || [], c = n.conditions || [], i;
+  for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
+  for (i = 0; i < c.length; i++) if (!okKeys(c[i].then || {}, ['opacity', 'visible'])) return false;
+  return true;
+}
+
 /* micsorare 2x (medie ponderata cu alfa) - folosita cand memoria nu ajunge */
 function half(img) {
   var w = Math.max(1, img.w >> 1), h = Math.max(1, img.h >> 1), c = img.ch;
@@ -321,7 +332,9 @@ function createGpu(R, design, opts) {
     if (u.length === 1 && textCl && nText < MAX_TEXT && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); nText++; }
     else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
     else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
-    else if (u.length === 2 && candidate(u[1]) && !R.unitDynamic([u[0]])) pieces.push({ leaf: u[1], base: u[0], index: idx + 1 });
+    else if (u.length >= 2 && !R.unitDynamic([u[0]]) && u.slice(1).every(function (n) { return candidate(n) || (R.attachPath && followCandidate(n) && R.attachPath(n)); })) {
+      for (j = 1; j < u.length; j++) pieces.push({ leaf: u[j], base: u[0], index: idx + j, follow: followCandidate(u[j]) });
+    }
     idx += u.length;
   }
   if (!pieces.length) return null;
@@ -451,7 +464,7 @@ function createGpu(R, design, opts) {
     p.src = { w: cw, h: ch, ch: 4, data: data };
     p.rect = [(x0 - im.w / 2) * sx, (y0 - im.h / 2) * sy, cw * sx, ch * sy];     // px de panou fata de centru
     p.off = 0;
-    if (!p.base && Math.abs(sx - sy) < 0.01) {
+    if (!p.base && Math.abs(sx - sy) < 0.01) {   // (acele simple)
       var th = mainAxis(im), st = straighten(im, th);
       if (st.tex.w * st.tex.h < cw * ch * 0.75) {
         p.off = th; p.src = st.tex;
@@ -489,6 +502,16 @@ function createGpu(R, design, opts) {
       var pad = rmax * 0.002 + 2; bx0 -= pad; by0 -= pad; bx1 += pad; by1 += pad;
     }
     var cx = n.cx || 0, cy = n.cy || 0;
+    if (p.follow) {   // zona = toate pozitiile de-a lungul barei
+      var path = R.attachPath(n), px0 = 1e9, py0 = 1e9, px1 = -1e9, py1 = -1e9;
+      path.forEach(function (q) { px0 = Math.min(px0, q[0]); py0 = Math.min(py0, q[1]); px1 = Math.max(px1, q[0]); py1 = Math.max(py1, q[1]); });
+      var bb = [1e9, 1e9, -1e9, -1e9];
+      corners.forEach(function (c) {
+        var t0 = (n.rotation || 0) * Math.PI / 180, X = c[0] * Math.cos(t0) - c[1] * Math.sin(t0), Y = c[0] * Math.sin(t0) + c[1] * Math.cos(t0);
+        bb = [Math.min(bb[0], X), Math.min(bb[1], Y), Math.max(bb[2], X), Math.max(bb[3], Y)];
+      });
+      cx = 0; cy = 0; bx0 = px0 + bb[0]; by0 = py0 + bb[1]; bx1 = px1 + bb[2]; by1 = py1 + bb[3];
+    }
     var qx0 = Math.floor(cx + bx0), qy0 = Math.floor(cy + by0), qx1 = Math.ceil(cx + bx1), qy1 = Math.ceil(cy + by1);
     if (p.base) {     // highlight-ul se vede doar unde baza are pixeli
       var bim = p.base.type === 'image' ? R.decodePNG(p.base.src) : null;
@@ -630,7 +653,7 @@ function createGpu(R, design, opts) {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
-      p.cur = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
+      p.cur = null; p.curX = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
       if (p.text) { if (!sendText(p, i)) return G.failText('creare refuzata local pentru textul "' + p.name + '"'); bytes += p.atlas.data.length * 2; log('gpu strat ' + p.ref + ': ' + p.info); continue; }
       if (p.bar) {
         if (!sendBar(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
@@ -688,12 +711,21 @@ function createGpu(R, design, opts) {
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         var e = R.effective(sig, p.leaf);
         if (p.text) { tickText(p, e, sig); continue; }
-        var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
+        var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
            sa nu mearga in trepte (tau mic) si nici sa ramana in urma (tau mare) */
         if (p.tgt !== ang) { if (p.tgtAt) p.int = p.int * 0.7 + Math.min(300, now - p.tgtAt) * 0.3; p.tgt = ang; p.tgtAt = now; }
         var k = 1 - Math.exp(-dt / Math.max(TAU_MS, Math.min(TAU_MAX, p.int * 0.55)));
         p.cur = (p.cur == null || Math.abs(ang - p.cur) < 0.05) ? ang : p.cur + (ang - p.cur) * k;
+        if (p.follow) {   // aceeasi netezire ca linia barei: highlight-ul merge lipit de ea
+          var tx = e._cx - p.quad.x;
+          p.curX = (p.curX == null || Math.abs(tx - p.curX) < 0.05) ? tx : p.curX + (tx - p.curX) * k;
+          if (p.sentAng == null || Math.abs(p.cur - p.sentAng) >= 0.5 || Math.abs(p.curX - p.sentX) >= 0.5 || (p.cur === ang && p.sentAng !== ang)) {
+            if (p.sentAng == null) cr.uniform(p.ref, 'u_ang', [Math.round((e._rot || 0) * Math.PI / 180 * 100000) / 100000]);
+            cr.uniform(p.ref, 'u_pivot', [Math.round(p.curX * 10) / 10, Math.round(p.cur * 10) / 10]);
+            p.sentAng = p.cur; p.sentX = p.curX; G.sent++;
+          }
+        } else
         if (p.sentAng == null || Math.abs(p.cur - p.sentAng) >= SEND_DEG || (p.cur === ang && p.sentAng !== ang)) {
           if (p.bar) cr.uniform(p.ref, 'u_tip', [Math.round(p.cur * 10) / 10]);
           else cr.uniform(p.ref, 'u_ang', [Math.round((p.cur * Math.PI / 180 + p.off) * 100000) / 100000]);
@@ -754,4 +786,4 @@ function createGpu(R, design, opts) {
   return G;
 }
 
-module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate };
+module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate, followCandidate: followCandidate };

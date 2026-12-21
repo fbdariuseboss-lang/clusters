@@ -44,6 +44,27 @@ function memInfo() {
 }
 function memText() { var m = memInfo(); return 'limita aplicatie=' + show(m.limit) + 'MB folosit=' + show(m.used) + 'MB refuzuri=' + show(m.fail) + ' | liber in sistem=' + show(m.free) + 'MB'; }
 
+/* ce umple limita de memorie: felurile de memorie din cgroup si cele mai mari procese din el */
+function cgDetail() {
+  var d = findCgroup(), L = [];
+  if (!d) return L;
+  var st = {};
+  read(d + '/memory.stat').split('\n').forEach(function (l) { var p = l.split(' '); if (p.length === 2) st[p[0]] = +p[1]; });
+  function k(a, b) { var v = st['total_' + a] != null ? st['total_' + a] : (st[a] != null ? st[a] : st[b]); return show(v == null ? null : Math.round(v / 1048576)); }
+  L.push('in limita: programe=' + k('rss', 'anon') + 'MB cache=' + k('cache', 'file') + 'MB partajat(shm)=' + k('shmem', 'shmem') + 'MB cache inactiv=' + k('inactive_file', 'inactive_file') + 'MB');
+  var procs = read(d + '/cgroup.procs').split('\n').filter(Boolean), list = [], n = 0;
+  for (var i = 0; i < procs.length && i < 150; i++) {
+    var s = read('/proc/' + procs[i] + '/status'), r = /VmRSS:\s+(\d+)/.exec(s), nm = /Name:\s+(.+)/.exec(s);
+    if (!r) continue;
+    var cmd = read('/proc/' + procs[i] + '/cmdline').split('\u0000').slice(1).join(' ');
+    var app = /apps?\/([A-Za-z0-9_\-]+)/.exec(cmd);
+    list.push({ mb: Math.round(+r[1] / 1024), nm: (app ? app[1] : (nm ? nm[1] : '?')) + (+procs[i] === process.pid ? '(noi)' : '') }); n++;
+  }
+  list.sort(function (a, b) { return b.mb - a.mb; });
+  if (n) L.push('procese(' + n + '): ' + list.slice(0, 6).map(function (p) { return p.nm + '=' + p.mb; }).join(' '));
+  return L.map(mask);
+}
+
 /* ---- cum s-a oprit sesiunea anterioara ---- */
 var prevDeath = read(DEATH).trim();
 try { fs.unlinkSync(DEATH); } catch (e) {}
@@ -55,6 +76,7 @@ function hook() {
     try {
       process.on(sig, function () {
         note('SEMNAL ' + sig + ' | ' + memText());
+        try { cgDetail().forEach(function (l) { note(l); }); } catch (e) {}
         if (process.listeners(sig).length <= 1) process.exit(143);   // nimeni altcineva nu il trateaza: ne oprim, ca inainte
       });
     } catch (e) {}
@@ -81,8 +103,8 @@ function postmortem(prevBB, prevEV, crashNote) {
   L.push('VERDICT: ' + verdict());
   if (crashNote) L.push(crashNote);
   L.push('motor: ' + (started ? 'a PORNIT la ' + started + ', inainte de oprire' : (/rpm=(\d+)/.test(last) && +/rpm=(\d+)/.exec(last)[1] >= 300 ? 'era pornit' : 'era oprit / fara turatie')) + ' | ultima secunda scrisa: ' + last.slice(0, 8));
-  if (prevDeath) L.push('la oprire: ' + prevDeath.split('\n').slice(-2).join(' ; '));
-  prevBB.slice(-5).forEach(function (l) { L.push(l); });
+  if (prevDeath) prevDeath.split('\n').slice(0, 5).forEach(function (l) { L.push('la oprire: ' + l); });
+  prevBB.slice(-3).forEach(function (l) { L.push(l); });
   prevEV.slice(-3).forEach(function (l) { L.push('ev ' + l); });
   return L.map(mask);
 }
@@ -99,4 +121,4 @@ function journal(cb) {
   } catch (e) { cb([ 'jurnal: nu pot citi' ]); }
 }
 
-module.exports = { hook: hook, memInfo: memInfo, memText: memText, postmortem: postmortem, journal: journal, mask: mask };
+module.exports = { hook: hook, memInfo: memInfo, memText: memText, cgDetail: cgDetail, postmortem: postmortem, journal: journal, mask: mask };

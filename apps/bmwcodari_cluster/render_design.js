@@ -174,6 +174,17 @@ module.exports = function (CanvasMod) {
     return e;
   }
 
+  /* toate pozitiile posibile ale unui strat atasat de o bara M verticala (pentru stratul GPU) */
+  function attachPath(leaf){
+    var b=leaf.attachTo&&_bars[leaf.attachTo]; if(!b) return null;
+    var be=effective({},b), bg=mbarGeom(be), st=mbarStyle(be); if(bg.horiz) return null;
+    var out=[];
+    for(var k=0;k<=40;k++){ var ty=bg.top+(bg.bot-bg.top)*k/40;
+      out.push([ leaf.attachX ? (edgeX(bg.a,ty)+edgeX(bg.b,ty))/2+st.tdx+num(leaf.attachDx,0) : (leaf.cx||0)+num(leaf.attachDx,0), ty+num(leaf.attachDy,0) ]);
+    }
+    return out;
+  }
+
   /* ---- fonturi: mapare familii configurator -> familii coapte in kit ---- */
   function fontKey(f){ f=String(f||'').toLowerCase(); var h=f.split(' \u2014 ')[0].trim(); var m={'label':'label','bold':'bold','numeric':'num','gear':'gear','light':'light','bmw m':'bmwm','orbitron':'orbitron','michroma':'michroma','outfit':'outfit','barlow condensed':'barlowcond','dseg7':'dseg7','square 721':'square721','gear-displays m':'gear_m','gear displays m':'gear_m','gear_m':'gear_m'}; return m[h]||m[f]||f; }
   function famOf(e){
@@ -728,7 +739,7 @@ module.exports = function (CanvasMod) {
       c=sh.cov(x,y); i=(y*W+x)*4; if(mask) c*=mask[i+3]/255;
       if(c<=0) continue;
       if(live){ d[i+3]=d[i+3]*(1-c); continue; }
-      over(d,i,0,0,0,c*op);
+      over(d,i,0,(sig&&sig._editorGreen)?177:0,(sig&&sig._editorGreen)?64:0,c*op);   // verde doar in Configurator
       if(ph){ var u=(x+0.5-px0)/k-0.5, v=(y+0.5-py0)/k-0.5;
         if(u>-1 && v>-1 && u<ph.w && v<ph.h){
           var u0=Math.floor(u), v0=Math.floor(v), fu=u-u0, fv=v-v0, R0=0, G0=0, B0=0, A0=0;
@@ -1382,5 +1393,5 @@ module.exports = function (CanvasMod) {
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+    drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
