@@ -125,7 +125,9 @@ var FES_WIRE = {1:'SPORT',2:'SPORT_PLUS',3:'SPORT_INDIVIDUAL',4:'COMFORT',5:'COM
   17:'HYBRID',18:'HYBRID',19:'HYBRID',20:'ELECTRIC',21:'ELECTRIC',22:'BATTERYCONTROL',23:'SPORT_PLUS',28:'BOOST'};
 var NAME2IDX = {COMFORT:0,COMFORT_PLUS:1,COMFORT_INDIVIDUAL:0,ECO_PRO:2,ECO_PRO_EFFICIENT:2,ECO_PRO_INDIVIDUAL:3,
   ECO_PRO_PLUS:4,SPORT:5,SPORT_DYNAMIC:5,SPORT_PLUS:6,SPORT_EXPERT:6,SPORT_INDIVIDUAL:7,ADAPTIVE:11,BOOST:9,
-  HYBRID:8,ELECTRIC:10,BATTERYCONTROL:8};
+  HYBRID:8,ELECTRIC:10,BATTERYCONTROL:8,
+  /* nume de plug-in (PHEV_... din catalogul unitatii, fara prefix) */
+  HYBRID_STANDARD:8,HYBRID_COMFORT:8,HYBRID_ECO:8,HYBRID_INDIVIDUAL:8,ELECTRIC_STANDARD:10,ELECTRIC_INDIVIDUAL:10,SPORT_STANDARD:5,BATTERY_CONTROL:8};
 function driveIdxOf(raw){
   if(raw==null) return null;
   var v=(typeof raw==='string' && /^\d+$/.test(raw.trim())) ? Number(raw.trim()) : raw;
@@ -327,6 +329,35 @@ function startEngine(ctx){
     return [ 'CUPLU acum: brut='+(TQ.raw==null?'-':TQ.raw)+' = '+(TQ.nm==null?'-':Math.round(TQ.nm))+'Nm | schimbari in 10s='+TQ.changes.length,
       'CUPLU varf: '+Math.round(TQ.maxNm)+'Nm (brut '+TQ.maxRaw+', la '+Math.round(TQ.maxRpm)+'rpm) | putere varf '+Math.round(TQ.maxHp)+'hp | BMW sport varf: '+TQ.sportP+'% / '+TQ.sportT+'%' ];
   };
+  /* BATERIA de inalta tensiune (plug-in hibrid): UDS 22 DDBC de la modulul bateriei (SME, 0x07), 0.1 %. DOAR CITIRE (kit/readonly-diag
+     refuza orice altceva). Aceeasi citire ca in shared/hud.js (MIT). Pe o masina care nu raspunde se intreaba de cel mult 3 ori. */
+  var BAT={ soc:null, at:0, miss:0, why:'inca nu am intrebat', rd:null, busy:false, next:Date.now()+30000 };
+  var HV_SOC={ ecu:0x07, did:'DDBC', bytes:2, at:0, factor:0.1, offset:0, min:0, max:100, timeoutMs:1000 };
+  engine.batteryTick=function(force){
+    var now=Date.now();
+    if(BAT.busy || (!force && now<BAT.next)) return null;
+    var hib=engine.motor==='hybrid' || !!(engine.curDesign && engine.curDesign.engine==='hybrid');
+    if(!hib && BAT.soc==null && BAT.miss>=3) return null;
+    var cd=car?car.data():null; if(cd && cd.demo && !force) return null;
+    BAT.busy=true; BAT.next=now+60000;
+    function fail(why){ BAT.busy=false; BAT.miss++; BAT.why=why; if(BAT.miss===1) diagAdd('baterie: fara raspuns ('+why+')'); }
+    try {
+      if(!BAT.rd){
+        var Link=require('./kit/readonly-diag').ReadOnlyDiag, Reader=require('./kit/dids').DidReader, link=new Link(ctx.signals, log);
+        BAT.rd=new Reader(link, { ecu:0x07 });
+        return Promise.resolve(link.init()).then(function(){ BAT.busy=false; return engine.batteryTick(true); }, function(e){ fail(String(e&&e.message||e)); });
+      }
+      return BAT.rd.read(HV_SOC).then(function(v){
+        if(typeof v!=='number') return fail((BAT.rd.raws[BAT.rd.key(HV_SOC)]||{}).why||'?');
+        if(BAT.soc==null) diagAdd('baterie HV: '+v.toFixed(1)+'% (SME DDBC)');
+        BAT.busy=false; BAT.soc=v; BAT.at=Date.now(); BAT.miss=0; BAT.next=Date.now()+5000;
+      }, function(e){ fail(String(e&&e.message||e)); });
+    } catch(e){ fail(String(e&&e.message||e)); }
+    return null;
+  };
+  var batT=setInterval(function(){ engine.batteryTick(false); }, 1000); if(batT.unref) batT.unref();
+  function batteryNow(){ return (BAT.soc!=null && Date.now()-BAT.at<90000) ? BAT.soc : null; }
+  engine.batteryText=function(){ var v=batteryNow(); return 'BATERIE HV: '+(v!=null ? v.toFixed(1)+'% (acum '+Math.round((Date.now()-BAT.at)/1000)+'s)' : '- ('+BAT.why+')')+' | autonomie electrica: inca necunoscuta'; };
   var extra = {
     'de.bmw.infrastructure.EnvironmentalInformation': { 'ExteriorTemperature': function(v){ if(v&&v.temperatureExterior!=null) ext.ambient=v.temperatureExterior*0.5-40; }, '$pollMs':5000 },
     'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ try { ext.rawRange=JSON.stringify(v).slice(0,420); } catch(e){} if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
@@ -334,6 +365,7 @@ function startEngine(ctx){
       if(!v) return; ext.sportP=v.displaySportEnginePower; ext.sportT=v.displaySportEngineTorque;
     }, 'statusFESVehicleDynamicSwitchHMI': function(v){
       if(!v) return; var m=v.actualValueModeDrivingExperience;
+      if(ext.fesRaw!==String(m)){ ext.fesRaw=String(m); diagAdd('mod condus brut: '+ext.fesRaw); }
       if((typeof m==='number' && m>=17 && m<=22) || (typeof m==='string' && /^PHEV_|HYBRID|ELECTRIC/i.test(m))) motorFeed(null, 'hybrid');   // moduri de plug-in
       var idx=driveIdxOf(m); if(idx==null) return;
       ext.driveFes=idx; if(idx!==0) ext.fesWorks=true;   // FES chiar raporteaza (nu e masina M blocata pe Comfort)
@@ -364,7 +396,9 @@ function startEngine(ctx){
   // citeste o setare numerica (rezervor / HP / NM). Daca lipseste sau e invalida -> default.
   function numSet(key, def){ try { var v=parseFloat(ctx.settings&&ctx.settings.get&&ctx.settings.get(key)); return (isFinite(v)&&v>0)?v:def; } catch(e){ return def; } }
   /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
-  function widgetState(){ return (engine.curDesign && engine.widgetFor===engine.curDesign.id) ? (engine.widgetIdx|0) : 0; }
+  /* bord nou: widgetul implicit al bordului (daca are), altfel fara widget */
+  function widgetSync(){ var d=engine.curDesign; if(d && engine.widgetFor!==d.id){ engine.widgetFor=d.id; try { engine.widgetIdx=R.widgetDefaultIndex(d); } catch(e){ engine.widgetIdx=0; } } }
+  function widgetState(){ if(!engine.curDesign) return 0; widgetSync(); return engine.widgetIdx|0; }
   function driveIdxNow(){ return (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes : (ext.driveM!=null) ? ext.driveM : (ext.driveFes!=null ? ext.driveFes : 0); }
   /* fiecare unitate: "auto" = din masina, altfel forțata din setarile aplicatiei */
   function unitsNow(){
@@ -400,8 +434,8 @@ function startEngine(ctx){
       widget: widgetState(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
       putere: kw, putere_max: hpMax/1.35962, cuplu: torque, cuplu_max: nmMax,
       km: (ext.rangeKm!=null? ext.rangeKm : 0),
-      procent_baterie: 0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
-      mod_condus: driveIdx, nume_strada: '',
+      procent_baterie: batteryNow()||0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
+      mod_condus: driveIdx, nume_strada: '', vehicle_traction: (function(){ try { return ctx.settings.get('vehicle_traction')==='4WD' ? '4WD' : '2WD'; } catch(x){ return '2WD'; } })(),
       _mapLive: !!(mapHosted && waze && waze.up),   // gaura in panou DOAR cand harta chiar se vede; pana atunci placeholder (nu navigatia BMW)
       units: unitsNow(),
       ora: { h: now.getUTCHours(), m: now.getUTCMinutes() }   // getUTC* fiindca `now` e deja UTC+offset
@@ -623,9 +657,9 @@ function startEngine(ctx){
      (engine.widgetIdx) -> motorul ascunde grupul vechi si il arata pe cel nou; ce e ascuns nu se randeaza. */
   engine.widgetCount = function(){ try { return engine.curDesign ? R.widgetInfo(engine.curDesign).length : 0; } catch(e){ return 0; } };
   engine.nextWidget = function(why){
-    var cid=engine.curDesign&&engine.curDesign.id; if(engine.widgetFor!==cid){ engine.widgetFor=cid; engine.widgetIdx=0; }
+    widgetSync();
     var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
-    engine.widgetIdx=(engine.widgetIdx+1)%(n+1);   // 0 = fara widget, apoi 1..n, apoi iar fara engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
+    engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
     if(GC) setTimeout(function(){ try { GC(); } catch(e){} }, 300);
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
     /* harta Waze dintr-un widget: se gazduieste doar cat widgetul e vizibil. Reasertam si dupa 2s/6s daca harta nu a aparut. */
@@ -742,7 +776,7 @@ function startEngine(ctx){
     if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
     if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
     if(k==='gpu'){ gpuOff=''; engine.resetFrame(); }
-    if(k==='rezervor'||k==='hp'||k==='nm'){ engine.resetFrame(); }   // max-uri schimbate -> redeseneaza
+    if(k==='rezervor'||k==='hp'||k==='nm'||k==='vehicle_traction'){ engine.resetFrame(); }   // max-uri schimbate -> redeseneaza
   }); } catch(e){}
   engine.renderNow = renderNow;   // pentru teste/diagnostic
   engine.resetPace = function(){ nextAllowed=0; };   // teste: cadru imediat dupa altul
@@ -778,6 +812,7 @@ function startEngine(ctx){
     var tq=(d&&!d.demo&&TQ.nm!=null)?TQ.nm:((d&&typeof d.torque==='number')?d.torque:null), pkw=tq==null?null:Math.max(0,tq*(d.rpm||0)/9549);
     L.push('putere: cuplu la arbore='+(tq==null?'-':Math.round(tq))+'Nm -> '+(pkw==null?'-':Math.round(pkw*1.35962)+'hp / '+Math.round(pkw)+'kw')+' | afisaj sport BMW: putere='+(ext.sportP==null?'-':ext.sportP)+'% cuplu='+(ext.sportT==null?'-':ext.sportT)+'%');
     L.push(engine.motorText());
+    L.push(engine.batteryText());
     L.push('masina: rpm='+(d?Math.round(d.rpm||0):'-')+' viteza='+(d?Math.round(d.speed||0):'-')+' mod='+driveIdxNow()+' treapta='+(d?(d.stage||'')+(d.gear||''):'-')+' | lag='+(h.lag||0)+'ms (max 30s '+lagMax+') cpu='+(h.cpu||0)+'%');
     BB.slice(-3).forEach(function(x){ L.push(x); });
     EV.slice(-3).forEach(function(x){ L.push('ev '+x); });
@@ -950,7 +985,7 @@ function startEngine(ctx){
     return all.filter(function(p){ return top.test(p); }).concat(all.filter(function(p){ return !top.test(p); }));
   }
   /* RAPORTUL SCURT (cel de pe ecran, ~3-4 pagini): doar ce conteaza. Varianta completa (tot ce era inainte) pleaca atasata la "Trimite" si ramane in engine.logFull */
-  var KEEP=/^(bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
+  var KEEP=/^(motor:|CUPLU|BATERIE|bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
   function buildReport(code){
     var full=buildFullReport(code); engine.logFull=full;
     var src=full.split('\n'), out=[], i, n=0;
@@ -1012,6 +1047,7 @@ function startEngine(ctx){
     var rawD=null; try { rawD=car?car.data():null; } catch(e){}
     if(sig){ L.push('semnale: viteza='+sig.viteza+' rpm='+sig.turatie+' treapta='+sig.treapta+' ora='+sig.ora.h+':'+('0'+sig.ora.m).slice(-2));
       L.push(engine.motorText());
+      L.push(engine.batteryText());
       engine.torqueLines().forEach(function(x){ L.push(x); });
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
@@ -1051,14 +1087,14 @@ function startEngine(ctx){
     L.push('=== HIBRID: baterie si range electric (trimite-mi aceste linii albastre)');
     try { L.push('HIB semnale: baterie%='+(sig?fmt(sig.procent_baterie,0):'-')+' kW_baterie='+(sig?fmt(sig.kw_baterie,0):'-')+' (0 = nu se citeste inca) | range='+(ext.rangeKm==null?'-':ext.rangeKm)+'km'); } catch(e){}
     L.push('HIB KombiIF.statusRangeTankStatus brut: '+(ext.rawRange||'(nu a venit)'));
-    L.push('HIB mod condus: idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
+    L.push('HIB mod condus: brut='+(ext.fesRaw||'nu a venit')+' idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
     L.push('HIB candidati din catalog: '+(engine.hibCandidates||[]).length+(engine.catInfo&&!(engine.hibCandidates||[]).length?' ('+engine.catInfo+')':''));
     (engine.hibCandidates||[]).forEach(function(c){ L.push('HIB? '+c); });
     if(CRASHNOTE){ L.push('!!! '+CRASHNOTE); PREVBB.slice(-6).forEach(function(x){ L.push('!!! inainte de cadere: '+x); }); PREVEV.forEach(function(x){ L.push('!!! eveniment: '+x); }); }
     if(safeLvl()) L.push('!!! MOD SIGUR '+safeLvl()+' activ pe bordul ales');
     if(engine.netInfo) L.push('RETEA: '+engine.netInfo);
     try { var bl=fs.readFileSync('/tmp/bmwcodari_boot.log','utf8').split('\n').filter(function(x){ return /UNCAUGHT|REJECT|FATAL/.test(x); }).slice(-3); bl.forEach(function(x){ L.push('!!! '+x.slice(0,150)); }); } catch(e){}
-    L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm'].map(function(k){ return k+'='+get(k); }).join(' '));
+    L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm','vehicle_traction'].map(function(k){ return k+'='+get(k); }).join(' '));
     try { L.push('proces: uptime='+Math.round(process.uptime())+'s cpu_user='+Math.round(process.cpuUsage().user/1000)+'ms cpu_sys='+Math.round(process.cpuUsage().system/1000)+'ms'); } catch(e){}
     L.push('=== ULTIMELE EVENIMENTE (jurnal intern)');
     var out=L.concat(DIAG_LINES.slice(-45)).concat(engine.crashLines()).join('\n');
@@ -1271,7 +1307,7 @@ function drawLauncher(c, engine){
 }
 
 /* SETTINGS: setarile aplicatiei, cu - si + */
-var SETNAMES={ demo:'Date demo', fps:'FPS', scan_hu:'Scanare headunit la pornire', banda_jos:'Acopera banda de jos BMW', gpu_text:'Texte pe placa video', gpu:'Ace pe placa video', netezire:'Netezire', rezervor:'Rezervor', hp:'Putere maxima', nm:'Cuplu maxim', unit_temp:'Temperatura', unit_speed:'Viteza', unit_dist:'Distanta', unit_power:'Putere', widget_next:'Urmatorul widget', widget_auto:'Widget automat', fus_orar:'Fus orar' };
+var SETNAMES={ demo:'Date demo', fps:'FPS', scan_hu:'Scanare headunit la pornire', banda_jos:'Acopera banda de jos BMW', gpu_text:'Texte pe placa video', gpu:'Ace pe placa video', netezire:'Netezire', rezervor:'Rezervor', hp:'Putere maxima', nm:'Cuplu maxim', unit_temp:'Temperatura', unit_speed:'Viteza', unit_dist:'Distanta', unit_power:'Putere', widget_next:'Urmatorul widget', widget_auto:'Widget automat', fus_orar:'Fus orar', vehicle_traction:'Tractiune (2WD/4WD)' };
 function drawSettings(c, engine){
   drawTop(c, engine);
   var st=engine.settingsObj, list=(st&&st.schema)||[], PER=14, pages=Math.max(1,Math.ceil(list.length/PER)), pg=Math.max(0,Math.min(pages-1, engine.setPage||0));
