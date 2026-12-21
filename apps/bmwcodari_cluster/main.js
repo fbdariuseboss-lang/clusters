@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.78)');
+DBG('main.js incarcat (v0.4.79)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -176,7 +176,7 @@ function startEngine(ctx){
   var ARM=SEL+'.arm', CRASHNOTE='', safeStart=false;
   /* MOD SIGUR in trepte, tinut minte PE BORD: 0 = normal; 1 = fara placa video (totul pe CPU); 2 = fara GPU + 5 FPS.
      Se urca o treapta dupa fiecare cadere. Se reseteaza la versiune noua. */
-  var SAFEF=SEL+'.safe', APPVER='0.4.78', SAFE={ v:APPVER, b:{} };
+  var SAFEF=SEL+'.safe', APPVER='0.4.79', SAFE={ v:APPVER, b:{} };
   try { var sj=JSON.parse(fs.readFileSync(SAFEF,'utf8')); if(sj && sj.v===APPVER && sj.b) SAFE=sj; } catch(e){}
   function safeLvl(){ return (engine.selectedId && SAFE.b[engine.selectedId]) || 0; }
   /* CUTIE NEAGRA: in fiecare secunda scriem memoria / blocajul / ce facea aplicatia (ultimele 15 s). Platforma omoara
@@ -669,7 +669,7 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.78'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.79'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
     if(Flight) L.push(Flight.memText());
@@ -848,7 +848,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.78');
+    L.push('bmwcodari loguri '+code+'  v0.4.79');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
