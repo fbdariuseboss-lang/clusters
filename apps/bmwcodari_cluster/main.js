@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.87)');
+DBG('main.js incarcat (v0.4.88)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -176,7 +176,7 @@ function startEngine(ctx){
   var ARM=SEL+'.arm', CRASHNOTE='', safeStart=false;
   /* MOD SIGUR in trepte, tinut minte PE BORD: 0 = normal; 1 = fara placa video (totul pe CPU); 2 = fara GPU + 5 FPS.
      Se urca o treapta dupa fiecare cadere. Se reseteaza la versiune noua. */
-  var SAFEF=SEL+'.safe', APPVER='0.4.87', SAFE={ v:APPVER, b:{} };
+  var SAFEF=SEL+'.safe', APPVER='0.4.88', SAFE={ v:APPVER, b:{} };
   try { var sj=JSON.parse(fs.readFileSync(SAFEF,'utf8')); if(sj && sj.v===APPVER && sj.b) SAFE=sj; } catch(e){}
   function safeLvl(){ return (engine.selectedId && SAFE.b[engine.selectedId]) || 0; }
   /* CUTIE NEAGRA: in fiecare secunda scriem memoria / blocajul / ce facea aplicatia (ultimele 15 s). Platforma omoara
@@ -714,7 +714,7 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.87'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.88'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
     if(Flight){ L.push(Flight.memText()); try { L=L.concat(Flight.cgDetail()); } catch(e){} }
@@ -761,7 +761,7 @@ function startEngine(ctx){
   };
   /* pagina de eroare (de fotografiat) */
   engine.errorLines=function(){
-    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.87  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
+    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.88  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
     if(Flight) L.push(Flight.memText());
     if(CRASHNOTE) L.push(CRASHNOTE);
     if(REFUSED.length) L.push('refuzat: '+REFUSED.slice(-2).join(' ; '));
@@ -923,7 +923,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.87');
+    L.push('bmwcodari loguri '+code+'  v0.4.88');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -1129,9 +1129,22 @@ function startEngine(ctx){
    ============================================================================ */
 function tw(c,s,sz){ try { return c.textWidth(s,sz,{font:'bold',literal:true}); } catch(e){ return s.length*sz*0.55; } }
 
-/* sigla (logo.js: RGBA comprimat) */
+/* IMAGINI pe ecranul masinii: ctx.canvas e un Recorder (kit/runtime/record.js), NU un canvas.js. Nu are drawImage, iar blit primeste
+   doar straturi; o imagine se inregistreaza cu setImage(id) si se deseneaza cu c.image(id). Pixelii sunt opaci. */
+var Rec=require('./kit/record.js'), IMGSEEN={};
+function picture(c, id, buf, iw, ih, x, y, w, h){ if(IMGSEEN[id]!==buf){ Rec.setImage(id, iw, ih, buf); IMGSEEN[id]=buf; } c.image(id, x, y, w, h); }
+/* sigla (logo.js: RGBA comprimat), pusa peste culoarea de fundal (BG = #141414, adica 20) */
 var LOGO=null;
-function logo(){ if(LOGO!==null) return LOGO; LOGO=false; try { var l=require('./logo.js'), cv=new CanvasMod.Canvas(l.w,l.h); require('zlib').inflateSync(Buffer.from(l.data,'base64')).copy(Buffer.from(cv.d.buffer,cv.d.byteOffset,cv.d.length)); LOGO=cv; } catch(e){ DBG('logo: '+(e&&e.message||e)); } return LOGO; }
+function logo(){ if(LOGO!==null) return LOGO; LOGO=false; try { var l=require('./logo.js'), d=require('zlib').inflateSync(Buffer.from(l.data,'base64')), o=new Uint8Array(l.w*l.h*4);
+    for(var p=0;p<o.length;p+=4){ var a=d[p+3]/255; for(var k=0;k<3;k++) o[p+k]=Math.round(d[p+k]*a+20*(1-a)); o[p+3]=255; }
+    LOGO={ w:l.w, h:l.h, d:o }; } catch(e){ DBG('logo: '+(e&&e.message||e)); } return LOGO; }
+/* daca un ecran da eroare, o aratam (de fotografiat) in loc sa ramana negru */
+function drawCrash(c, e){
+  if(c.reset) c.reset();
+  c.clear([18,18,20,255]);
+  c.text('Eroare la desenarea ecranului - fa o poza', 40, 60, 30, [240,80,70,255], {font:'bold',literal:true});
+  String(e&&e.stack||e).split('\n').slice(0,10).forEach(function(ln,i){ c.text(ln.slice(0,140), 40, 110+i*34, 20, [235,235,235,255], {font:'label',literal:true}); });
+}
 var LEVEL_COL={ off:[140,140,150,255], busy:[255,190,60,255], ok:[70,210,110,255], warn:[255,150,50,255], err:[240,60,50,255] };
 function clipText(c,s,sz,w,font){ s=String(s); var f=font||'label'; if(c.textWidth(s,sz,{font:f,literal:true})<=w) return s; while(s.length>1 && c.textWidth(s+'...',sz,{font:f,literal:true})>w) s=s.slice(0,-1); return s+'...'; }
 function mid(c,s,cx,y,sz,col,font){ var f=font||'bold', w=c.textWidth(s,sz,{font:f,literal:true}); c.text(s, Math.round(cx-w/2), y, sz, col, {font:f,literal:true}); }
@@ -1139,7 +1152,7 @@ function mid(c,s,cx,y,sz,col,font){ var f=font||'bold', w=c.textWidth(s,sz,{font
 /* antetul comun: sigla, DESIGNS / SETTINGS / LOGS, STATUS */
 function drawTop(c, engine){
   c.clear(BG);
-  var lg=logo(); if(lg) c.blit(lg, 22, 6);
+  var lg=logo(); if(lg) picture(c, 7001, lg.d, lg.w, lg.h, 22, 6, lg.w, lg.h);
   var cur=engine.ui.tab;
   [['boards','DESIGNS'],['set','SETTINGS'],['logs','LOGS / DEV']].forEach(function(t,i){
     var x=146+i*214, on=cur===t[0];
@@ -1169,7 +1182,8 @@ function drawCard(c, engine, b, x, y, w, h){
   c.fillRect(x,y,w,ph,[0,0,0,255]);
   if(b){
     var buf=engine.thumbOf(b);
-    if(buf){ try { c.drawImage(buf, 480, 180, x, y, w, ph); } catch(e){} } else mid(c,'...',x+w/2,y+ph/2+8,24,MUT);
+    if(buf) picture(c, 7100+(engine.boards||[]).indexOf(b), buf, 480, 180, x, y, w, ph);
+    else mid(c,'...',x+w/2,y+ph/2+8,24,MUT);
     var s=active?engine.status():null;
     if(s && s.level==='busy'){ c.fillRect(x,y+ph-8,w,8,LINE); c.fillRect(x,y+ph-8,Math.round(w*(s.pct||5)/100),8,LEVEL_COL.busy); }
   } else {
@@ -1333,7 +1347,7 @@ mgu.run({
         if(key===drawnKey && !reopened && now-drawnAt<3000) return;
         drawnKey=key; drawnAt=now;
         var c=ctx.canvas(1600,520);
-        var tab=engine.ui.tab; if(tab==='logs') drawLogs(c, engine); else if(tab==='hu') drawHeadunit(c, engine); else if(tab==='set') drawSettings(c, engine); else if(tab==='err') drawError(c, engine); else drawLauncher(c, engine);
+        try { var tab=engine.ui.tab; if(tab==='logs') drawLogs(c, engine); else if(tab==='hu') drawHeadunit(c, engine); else if(tab==='set') drawSettings(c, engine); else if(tab==='err') drawError(c, engine); else drawLauncher(c, engine); } catch(e){ DBG('ecran: '+(e&&e.message||e)); log.warn('ecran: '+(e&&e.stack||e)); drawCrash(c, e); }
         ctx.ui.image('MAIN_GFX', c); });
       DBG('launcher pornit');
     } catch(e){ log.warn('launcher: '+(e&&e.message||e)); DBG('launcher EROARE: '+(e&&e.message||e)); }
