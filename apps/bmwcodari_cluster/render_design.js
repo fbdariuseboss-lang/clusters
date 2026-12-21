@@ -33,7 +33,7 @@ module.exports = function (CanvasMod) {
   function cTemp(v,u){ return u==='f'? v*9/5+32 : v; }
   function cPower(v,u){ return u==='hp'? v*1.35962 : v; }
   function cDist(v,u){ return u==='mi'? v*0.621371 : v; }
-  function uLbl(kind,u){ return ({speed:{kmh:'km/h',mph:'mph'},temp:{c:'°C',f:'°F'},power:{kw:'kW',hp:'CP'},dist:{km:'km',mi:'mi'}}[kind]||{})[u]||''; }
+  function uLbl(kind,u){ return ({speed:{kmh:'km/h',mph:'mph'},temp:{c:'°C',f:'°F'},power:{kw:'kw',hp:'hp'},dist:{km:'km',mi:'mi'}}[kind]||{})[u]||''; }
   function clamp01(x){ return x<0?0:(x>1?1:x); }
   function num(v,d){ var n=parseFloat(v); return isNaN(n)?d:n; }
 
