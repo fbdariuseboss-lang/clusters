@@ -57,11 +57,13 @@ function cgDetail() {
     var s = read('/proc/' + procs[i] + '/status'), r = /VmRSS:\s+(\d+)/.exec(s), nm = /Name:\s+(.+)/.exec(s);
     if (!r) continue;
     var cmd = read('/proc/' + procs[i] + '/cmdline').split('\u0000').slice(1).join(' ');
-    var app = /apps?\/([A-Za-z0-9_\-]+)/.exec(cmd);
+    var cwd = ''; try { cwd = fs.readlinkSync('/proc/' + procs[i] + '/cwd'); } catch (e) {}
+    var app = /apps?\/([A-Za-z0-9_.\-]+)/.exec(cmd) || /apps?\/([A-Za-z0-9_.\-]+)/.exec(cwd);
+    if (!app) { var last = cmd.split(' ').filter(function (a) { return a && a.charAt(0) !== '-'; })[0] || cwd; last = last.replace(/\/+$/, '').split('/').slice(-2).join('/'); if (last) app = [last, last]; }
     list.push({ mb: Math.round(+r[1] / 1024), nm: (app ? app[1] : (nm ? nm[1] : '?')) + (+procs[i] === process.pid ? '(noi)' : '') }); n++;
   }
   list.sort(function (a, b) { return b.mb - a.mb; });
-  if (n) L.push('procese(' + n + '): ' + list.slice(0, 6).map(function (p) { return p.nm + '=' + p.mb; }).join(' '));
+  if (n) L.push('procese(' + n + '): ' + list.slice(0, 8).map(function (p) { return p.nm + '=' + p.mb; }).join(' '));
   return L.map(mask);
 }
 

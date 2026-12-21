@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.4.88",
+  "version": "0.4.89",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -11,6 +11,8 @@
   "//shared": "Fisiere din repo-root shared/ copiate langa app la build. cluster_render_client.js = calea de desen pe cluster.",
   "shared": ["cluster_render_client.js", "waze.js"],
   "mguHmi": ["ID7", "ID8"],
+
+  "memoryKB": 393216,
 
   "config": {
     "target": "panel",
@@ -35,8 +37,7 @@
 
   "//structura": "Ca la bimmer-lab cluster_themes: ecran canvas CU un buton in bara + settings (o stare Laptimer fara buton pare sa dea resurse RHMI invalide).",
   "screens": [
-    { "name": "MAIN", "kind": "canvas", "title": "bmwcodari.ro Clusters",
-      "buttons": [ [ "BTN_SETTINGS", "Setari" ] ] }
+    { "name": "MAIN", "kind": "canvas", "title": " ", "buttons": [] }
   ],
 
   "settings": [
@@ -77,7 +78,7 @@
   "//signals": "Nume REALE confirmate din bimmer-lab/apps/cluster_themes (merg pe ID7). Vezi SIGNAL_MAP din main.js pentru maparea la placeholdere.",
   "signals": {
     "de.bmw.infotainment.vehicle.CDS": { "statusEngineSpeed2": "rs", "statusEngineTemperature": "rs" },
-    "de.bmw.infotainment.vehicle.Vehicle2": { "statusCarSpeed2": "rs" },
+    "de.bmw.infotainment.vehicle.Vehicle2": { "statusCarSpeed2": "rs", "statusVehiclePartType": "rs" },
     "de.bmw.infotainment.KombiIF": { "statusRangeTankStatus": "rs" },
     "de.bmw.infrastructure.EnvironmentalInformation": { "ExteriorTemperature": "s" },
     "de.bmw.infrastructure.VehicleInformation": { "statusGearboxDrive": "s", "DataPowerTrain2": "s" },
