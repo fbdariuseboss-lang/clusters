@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.97)');
+DBG('main.js incarcat (v0.4.98)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -593,6 +593,7 @@ function startEngine(ctx){
             try { gpu=GpuLayers.create(R, engine.curDesign, { cv:cv, log:function(m){ DBG(m); },
                     onFail:function(why){ gpuOff=why; gpu=null; engine.resetFrame(); },
                     text:gpuTextWanted(), fonts:FontsMod, getClient:function(i){ return i===1 ? getClient2() : cr; },
+                    onPopFail:function(why){ DBG('popup fara fade: '+why); lastKey=''; },
                     onTextFail:function(why){ gpuTextOff=why; DBG('text GPU oprit, textele revin pe CPU: '+why); gpu=null; engine.resetFrame(); } }); }
             catch(e){ DBG('gpu create: '+(e&&e.message||e)); gpu=null; }
             if(gpu){ incrState.hide=gpu.hide; incrState.onStatic=gpu.onStatic; DBG('gpu: '+gpu.pieces.length+' piese pe GPU'); }
@@ -886,7 +887,7 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.97'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.98'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
     if(Flight){ L.push(Flight.memText()); try { L=L.concat(Flight.cgDetail()); } catch(e){} }
@@ -939,7 +940,7 @@ function startEngine(ctx){
   };
   /* pagina de eroare (de fotografiat) */
   engine.errorLines=function(){
-    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.97  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
+    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.98  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
     if(Flight) L.push(Flight.memText());
     if(CRASHNOTE) L.push(CRASHNOTE);
     if(REFUSED.length) L.push('refuzat: '+REFUSED.slice(-2).join(' ; '));
@@ -1126,7 +1127,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.97');
+    L.push('bmwcodari loguri '+code+'  v0.4.98');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');

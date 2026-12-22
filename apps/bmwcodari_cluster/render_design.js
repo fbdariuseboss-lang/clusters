@@ -858,12 +858,16 @@ module.exports = function (CanvasMod) {
       if(n.kind==='group'){ if(n.widgetNotif){ any=true; wdef(n,'_wd',true); } f(n.children, inside||!!n.widgetNotif); return; }
       if(inside||n.widgetName) names.push(n); all.push(n); }); })(design.root||[], false);
     if(!names.length) return 0;
-    var on=any && !!(sig&&sig.widget_notif), first=-1, boxes=[];
+    /* fiecare widget poate fi scos din notificare (n.widgetNoNotif); widget_notif=2 = fortat (editorul, ca sa poti edita popup-ul) */
+    var aw=widgetGroups(design)[design._wAct], mute=!!(aw&&aw.widgetNoNotif);
+    var on=any && !!(sig&&sig.widget_notif) && (!mute || sig.widget_notif===2), first=-1, boxes=[];
+    if(design._notifGpu) on=false;        // popup-ul e pe un strat GPU (cu fade): in pixeli nu-l mai desenam
     names.forEach(function(n){
       wdef(n,'_wd',true);
       if(n.widgetName && n.type==='text') wdef(n,'_wt', String((sig&&sig.widget_name)||''));
       if(!on){ wdef(n,'_wh',true); return; }
       if(n.visible===false || n._wh) return;
+      var fa=+sig.widget_notif; if(fa>0 && fa<1) wdef(n,'_sa',(n._sa!=null?n._sa:1)*fa);   // fade (previzualizarea din Configurator)
       var i=all.indexOf(n); if(first<0||i<first) first=i;
       var w=+n.width||0, h=+n.height||0; boxes.push([(n.cx||0)-w/2,(n.cy||0)-h/2,(n.cx||0)+w/2,(n.cy||0)+h/2]);
     });
@@ -871,6 +875,8 @@ module.exports = function (CanvasMod) {
       if(boxes.some(function(b){ return x0<b[2] && x0+pw>b[0] && y0<b[3] && y0+ph>b[1]; })) wdef(p,'_gh',true); }
     return names.length;
   }
+  /* widgetul cu indexul idx are notificarea oprita? */
+  function widgetMuted(design, idx){ var ws=widgetGroups(design), n=ws.length; if(!n) return false; var act=((((idx|0)%(n+1))+n+1)%(n+1))-1; return !!(ws[act]&&ws[act].widgetNoNotif); }
   function widgetInfo(design){ var ws=widgetGroups(design); return ws.map(function(g){ return g.name||g.id||'?'; }); }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
 
@@ -1479,6 +1485,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

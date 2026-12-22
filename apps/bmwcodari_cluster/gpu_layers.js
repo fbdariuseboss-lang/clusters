@@ -315,6 +315,59 @@ function pad4(img) {
   return { img: { w: pw, h: img.h, ch: 1, data: out }, k: img.w / pw };
 }
 
+/* POPUP "notificare widget" pe un strat GPU: fade fin, se trimite doar opacitatea */
+var POP_FS = [
+  '#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
+  'varying vec2 v_uv;', 'uniform sampler2D u_src;', 'uniform float u_op;',
+  'void main() { vec4 c = texture2D(u_src, v_uv); gl_FragColor = vec4(c.rgb, c.a * u_op); }'
+].join('\n');
+var POP_FADE_MS = 250, POP_MAX = 1200000;       // octeti de asset; peste atat se injumatateste
+
+/* deseneaza popup-ul (grupurile bifate + textul cu numele widgetului) intr-o imagine RGBA cu transparenta:
+   o data pe negru si o data pe alb -> din diferenta iese alfa exact, oricum ar compune panza */
+function popBitmap(R, design, sig, tmp, name) {
+  function clone(n) { var c = {}; for (var k in n) c[k] = n[k]; return c; }
+  function pick(nodes, inside) {
+    var out = [];
+    (nodes || []).forEach(function (n) {
+      if (n.kind === 'group') { var g = clone(n); g.children = pick(n.children, inside || !!n.widgetNotif); if (g.children.length) out.push(g); }
+      else if (inside || n.widgetName) { var l = clone(n); if (l.widgetName && l.type === 'text') l._wt = String(name); out.push(l); }
+    });
+    return out;
+  }
+  var units = R.units({ root: pick(design.root, false) }), W = tmp.w, H = tmp.h, x0 = W, y0 = H, x1 = 0, y1 = 0;
+  units.forEach(function (u) { u.forEach(function (n) {
+    var w = +n.width || 0, h = +n.height || 0;
+    if (n.rotation) { w = h = Math.sqrt(w * w + h * h); }
+    x0 = Math.min(x0, (n.cx || 0) - w / 2); y0 = Math.min(y0, (n.cy || 0) - h / 2); x1 = Math.max(x1, (n.cx || 0) + w / 2); y1 = Math.max(y1, (n.cy || 0) + h / 2);
+  }); });
+  x0 = Math.max(0, Math.floor(x0) - 2); y0 = Math.max(0, Math.floor(y0) - 2); x1 = Math.min(W, Math.ceil(x1) + 2); y1 = Math.min(H, Math.ceil(y1) + 2);
+  var rw = x1 - x0, rh = y1 - y0; if (rw < 4 || rh < 4) return null;
+  function draw(v) {
+    for (var y = y0; y < y1; y++) for (var x = x0, o = (y * W + x0) * 4; x < x1; x++, o += 4) { tmp.d[o] = v; tmp.d[o + 1] = v; tmp.d[o + 2] = v; tmp.d[o + 3] = 255; }
+    tmp.clip(x0, y0, x1, y1);
+    units.forEach(function (u) { R.drawUnit(tmp, sig, u); });
+    tmp.unclip();
+    var out = Buffer.alloc(rw * rh * 4);
+    for (y = 0; y < rh; y++) for (x = 0, o = ((y0 + y) * W + x0) * 4; x < rw * 4; x++, o++) out[y * rw * 4 + x] = tmp.d[o];
+    return out;
+  }
+  var b = draw(0), w = draw(255), data = Buffer.alloc(rw * rh * 4), ax = rw, ay = rh, bx = -1, by = -1;
+  for (var y = 0; y < rh; y++) for (var x = 0; x < rw; x++) {
+    var i = (y * rw + x) * 4, a = 255 - Math.round((w[i] - b[i] + w[i + 1] - b[i + 1] + w[i + 2] - b[i + 2]) / 3);
+    if (a <= 2) continue;
+    if (a > 255) a = 255;
+    data[i] = Math.min(255, Math.round(b[i] * 255 / a)); data[i + 1] = Math.min(255, Math.round(b[i + 1] * 255 / a)); data[i + 2] = Math.min(255, Math.round(b[i + 2] * 255 / a)); data[i + 3] = a;
+    if (x < ax) ax = x; if (x > bx) bx = x; if (y < ay) ay = y; if (y > by) by = y;
+  }
+  if (bx < 0) return null;
+  var cw = bx - ax + 1, ch = by - ay + 1, cut = Buffer.alloc(cw * ch * 4);
+  for (y = 0; y < ch; y++) data.copy(cut, y * cw * 4, ((ay + y) * rw + ax) * 4, ((ay + y) * rw + ax + cw) * 4);
+  var img = { w: cw, h: ch, ch: 4, data: cut };
+  while (img.data.length > POP_MAX) img = half(img);
+  return { x: x0 + ax, y: y0 + ay, w: cw, h: ch, img: img };
+}
+
 function createGpu(R, design, opts) {
   opts = opts || {};
   var log = opts.log || function () {};
@@ -339,7 +392,8 @@ function createGpu(R, design, opts) {
     }
     idx += u.length;
   }
-  if (!pieces.length) return null;
+  var hasPop = notif.length > 0;
+  if (!pieces.length && !hasPop) return null;
   var imgN = 0; pieces = pieces.filter(function (p) { return p.text || ++imgN <= MAX_PIECES; });
   for (i = 0; i < pieces.length; i++) pieces[i].name = String(pieces[i].leaf.name || ('piesa' + i)).slice(0, 24);
 
@@ -347,6 +401,10 @@ function createGpu(R, design, opts) {
     pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
     live: false, failed: null, stepMax: 0, stepWho: '', sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
+  var pop = { on: hasPop, ref: 0, src: 0, a: 0, sent: -1, name: null, rect: null, cache: {}, tmp: null, last: 0 };
+  /* cat popup-ul e al nostru, motorul nu-l mai deseneaza in pixeli */
+  function setPopFlag(v) { Object.defineProperty(design, '_notifGpu', { value: v, writable: true, configurable: true, enumerable: false }); }
+  if (pop.on) setPopFlag(true);
   var next = 0, timer = null, cr = null, getSig = null, lastTick = 0, textBytes = 0;
   function clOf(p) { return p.cl || cr; }
   G.stateOf = function (p) { return G.states[(p.ci || 0) + ':' + p.ref] || ''; };
@@ -691,8 +749,51 @@ function createGpu(R, design, opts) {
     if (!timer) timer = setInterval(tick, TICK_MS);
   }
 
+  function popDrop() { try { if (pop.ref) cr.drop(pop.ref); if (pop.src) cr.drop(pop.src); } catch (e) {} pop.ref = pop.src = 0; pop.name = null; pop.sent = -1; }
+  /* popup-ul cade SINGUR (fara fade, desenat in pixeli ca inainte); acele si textele raman pe GPU */
+  function popFail(why) {
+    if (!pop.on) return;
+    pop.on = false; pop.a = 0; popDrop(); pop.cache = {}; pop.tmp = null; setPopFlag(false);
+    log('popup GPU oprit -> fara fade: ' + why);
+    if (opts.onPopFail) opts.onPopFail(why);
+  }
+  G.popState = function () { return pop.on ? (pop.ref ? 'gata ' + pop.rect.join('x') + ' a=' + pop.a.toFixed(2) : 'asteapta') : 'oprit'; };
+  function popTick(sig, dt) {
+    var want = !!(pop.on && sig.widget_notif && !R.widgetMuted(design, sig.widget)), name = String(sig.widget_name || '');
+    if (want && name !== pop.name && !cr.blocked) {
+      var t = Date.now(), bm = pop.cache[name];
+      if (bm === undefined) {
+        if (!pop.tmp) pop.tmp = new cv.constructor(W, H);
+        bm = pop.cache[name] = popBitmap(R, design, sig, pop.tmp, name);
+      }
+      if (!bm) return popFail('nimic de desenat');
+      var key = [bm.x, bm.y, bm.w, bm.h, bm.img.w, bm.img.h];
+      if (!pop.ref || pop.rect.join() !== key.join()) {
+        popDrop();
+        pop.src = cr.asset({ target: 'panel', format: 'rgba8', w: bm.img.w, h: bm.img.h, sampling: 'bilinear' });
+        pop.ref = cr.effect({ target: 'panel', klass: 'overlay', z: 70, x: bm.x, y: bm.y, w: bm.w, h: bm.h, fs: POP_FS });
+        if (!pop.src || !pop.ref) return popFail('creare refuzata local');
+        pop.rect = key;
+        cr.uniform(pop.ref, 'u_op', [pop.a]); pop.sent = pop.a;
+        cr.pixels(pop.src, null, bm.img.data); cr.bind(pop.ref, 'u_src', pop.src);
+      } else cr.pixels(pop.src, null, bm.img.data);
+      pop.name = name; G.sent += 2;
+      log('popup "' + name + '" ' + bm.w + 'x' + bm.h + ' in ' + (Date.now() - t) + 'ms');
+    }
+    var target = want && pop.ref ? 1 : 0, step = Math.min(60, dt) / POP_FADE_MS;
+    pop.a = target > pop.a ? Math.min(target, pop.a + step) : Math.max(target, pop.a - step);
+    if (pop.ref && pop.sent !== pop.a && !cr.blocked && (pop.a === target || Math.abs(pop.a - pop.sent) >= 0.04)) { cr.uniform(pop.ref, 'u_op', [Math.round(pop.a * 100) / 100]); pop.sent = pop.a; G.sent++; }
+  }
+  /* cat din piesa mai ramane vizibil cand popup-ul e peste ea (se stinge odata cu aparitia lui) */
+  function underPop(p) {
+    if (!pop.a || !pop.ref || !p.quad) return 1;
+    var r = pop.rect, q = p.quad;
+    return q.x < r[0] + r[2] && q.x + q.w > r[0] && q.y < r[1] + r[3] && q.y + q.h > r[1] ? 1 - pop.a : 1;
+  }
+
   /* renderer-ul a refuzat ceva de-al nostru: daca e memoria, incercam mai mic; altfel renuntam */
   G.refused = function (ref, reason, ci) {
+    if (!ci && ref && (ref === pop.ref || ref === pop.src)) return popFail(reason);
     var po = ownerOf(ref, ci);
     if (G.failed || !po) return;
     if (po.text) return G.failText('ref ' + ref + ': ' + reason);
@@ -708,10 +809,12 @@ function createGpu(R, design, opts) {
     try {
       var now = Date.now(), dt = lastTick ? now - lastTick : TICK_MS; lastTick = now;
       var sig = getSig();
+      if (pop.on) popTick(sig, dt);
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
-        var e = R.effective(sig, p.leaf); if (p.leaf._gh) e.visible = false;
+        var e = R.effective(sig, p.leaf);
+        if (pop.on) { var k0 = underPop(p); if (k0 < 1) e._op = e._op * k0; } else if (p.leaf._gh) e.visible = false;
         if (p.text) { tickText(p, e, sig); continue; }
         var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
@@ -766,6 +869,7 @@ function createGpu(R, design, opts) {
     if (opts.onTextFail) opts.onTextFail(why); else if (opts.onFail) opts.onFail(why);
   };
   G.event = function (ref, state, reason, ci) {
+    if (!ci && ref && ref === pop.ref) { if (state === 'error') popFail(reason || 'error'); return; }
     var p = ownerOf(ref, ci); if (!p) return;
     G.states[(p.ci || 0) + ':' + ref] = state + (reason ? '(' + reason + ')' : '');
     if (state === 'error') { if (p.text) G.failText('strat ' + ref + ': ' + (reason || 'error')); else G.fail('strat ' + ref + ': ' + (reason || 'error')); }
@@ -783,9 +887,10 @@ function createGpu(R, design, opts) {
   G.drop = function () {
     if (timer) { clearInterval(timer); timer = null; }
     G.live = false;
-    if (cr) dropRefs();
+    if (cr) { popDrop(); dropRefs(); }
+    if (pop.on) setPopFlag(false);
   };
   return G;
 }
 
-module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate, followCandidate: followCandidate };
+module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, popBitmap: popBitmap, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate, followCandidate: followCandidate };
