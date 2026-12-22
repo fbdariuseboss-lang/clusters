@@ -26,7 +26,7 @@ module.exports = function (CanvasMod) {
   /* ---- liste (identice cu configuratorul) ---- */
   var DRIVE_MODES = ['COMFORT','COMFORT+','ECO PRO','ECO PRO INDIVIDUAL','ECO PRO PLUS','SPORT','SPORT+','SPORT INDIVIDUAL','HYBRID','XTRABOOST','ELECTRIC','ADAPTIVE'];
   var GEAR_MODE = ['D','S','N','R','M','P'];   // litera selectorului: 0=D 1=S 2=N 3=R 4=M 5=P
-  var CONSUM_TIPURI = ['ULTIMA CALATORIE','DE LA ALIMENTARE','DIN FABRICA','TRIP CURENT','DE LA INCARCARE'];
+  var CONSUM_TIPURI = ['trip','refuel','factory','individual','recharge'];   // indexul = consum_tip
 
   /* ---- conversii unitati ---- */
   function cSpeed(v,u){ return u==='mph'? v*0.621371 : v; }
@@ -81,7 +81,7 @@ module.exports = function (CanvasMod) {
       case '%procent_baterie%': if(sig.baterie_lipsa) return '--'; return String(Math.round(sig.procent_baterie||0));
       case '%kw_baterie%': return String(Math.round(sig.kw_baterie||0));
       case '%consum%': if(sig.consum_lipsa) return '--'; return (sig.consum||0).toFixed(1);
-      case '%consum_tip%': return CONSUM_TIPURI[Math.round(sig.consum_tip||0)]||'';
+      case '%consum_tip%': if(sig.consum_tip_lipsa) return '--'; return CONSUM_TIPURI[Math.round(sig.consum_tip||0)]||'';
       case '%consum_tip_valoare%': if(sig.consum_med_lipsa) return '--'; return (sig.consum_med||0).toFixed(1);
       case '%mod_condus%': return DRIVE_MODES[Math.round(sig.mod_condus||0)]||'';
       case '%nume_strada%': return sig.nume_strada||'';

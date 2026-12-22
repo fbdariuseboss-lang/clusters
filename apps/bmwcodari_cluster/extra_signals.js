@@ -154,7 +154,7 @@ module.exports=function(deps){
     o.acc=acc.state; o.acc_viteza=acc.set; o.acc_distanta=acc.bars;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
-    o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
+    o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
     o.consum_el=cons.elCur; o.consum_el_med=cons.elAvg; o.viteza_med=cons.speed; o.u_consum_txt=cons.unit||'l/100km';
     // limita in unitatea afisata pe bord; depasire = viteza reala (km/h) peste limita reala
     var shown=deps.units().speed||'kmh', lk=sli.v*(sli.unit==='mph'?1.609344:1);
