@@ -326,12 +326,14 @@ function createGpu(R, design, opts) {
     if (leaves[i].src) uses[leaves[i].src] = (uses[leaves[i].src] || 0) + 1;
     if (leaves[i].fillSrc) uses[leaves[i].fillSrc] = (uses[leaves[i].fillSrc] || 0) + 1;
   }
+  var notif = R.notifLeaves ? R.notifLeaves(design) : [];     // notificarea de widget ramane pe CPU
   var idx = 0, nText = 0, textCl = (opts.text && opts.fonts && opts.getClient) ? opts.getClient(1) : null;
   for (i = 0; i < units.length; i++) {
     var u = units[i], tspec = null;
+    if (u.some(function (n) { return notif.indexOf(n) >= 0; })) { idx += u.length; continue; }
     if (u.length === 1 && textCl && nText < MAX_TEXT && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); nText++; }
     else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
-    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
+    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1).filter(function (n) { return notif.indexOf(n) < 0; }), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length >= 2 && !R.unitDynamic([u[0]]) && u.slice(1).every(function (n) { return candidate(n) || (R.attachPath && followCandidate(n) && R.attachPath(n)); })) {
       for (j = 1; j < u.length; j++) pieces.push({ leaf: u[j], base: u[0], index: idx + j, follow: followCandidate(u[j]) });
     }
@@ -709,7 +711,7 @@ function createGpu(R, design, opts) {
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
-        var e = R.effective(sig, p.leaf);
+        var e = R.effective(sig, p.leaf); if (p.leaf._gh) e.visible = false;
         if (p.text) { tickText(p, e, sig); continue; }
         var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca

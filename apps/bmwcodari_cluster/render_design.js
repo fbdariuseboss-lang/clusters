@@ -162,6 +162,7 @@ module.exports = function (CanvasMod) {
   function effective(sig,layer){
     var e={}; for(var k in layer) e[k]=layer[k];
     if(layer._wh) e.visible=false;
+    if(layer._wt!=null) e.text=layer._wt;                                                     // "text notificare widget" = numele widgetului activ
     if(e.unitSrc && e.text) e.text=convLiterals(sig,e.text,e.unitSrc);                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){
       if(c.cases){   /* SWITCH: un semnal, mai multe cazuri (valoare -> atribute). Primul caz egal castiga; "otherwise" cand niciunul. */
@@ -841,6 +842,35 @@ module.exports = function (CanvasMod) {
     });
     return u.length;
   }
+  /* ---- NOTIFICARE WIDGET: grupurile bifate n.widgetNotif apar doar cat sig.widget_notif e adevarat (cateva secunde dupa
+     schimbarea widgetului); textele bifate n.widgetName arata numele widgetului activ (sig.widget_name). Fara niciun grup
+     bifat nu apare nimic. _gh = piesele GPU de sub notificare se ascund cat e pe ecran (stratul GPU sta peste pixeli). ---- */
+  function notifLeaves(design){ var out=[], any=false;
+    (function f(nodes,inside){ (nodes||[]).forEach(function(n){
+      if(n.kind==='group'){ if(n.widgetNotif) any=true; f(n.children, inside||!!n.widgetNotif); }
+      else if(inside||n.widgetName) out.push(n); }); })(design.root||[], false);
+    return any ? out : [];
+  }
+  function applyNotif(design,sig){
+    var all=[], names=[], any=false;
+    (function f(nodes,inside){ (nodes||[]).forEach(function(n){
+      if(n._wt!=null) wdef(n,'_wt',null); if(n._gh) wdef(n,'_gh',false);
+      if(n.kind==='group'){ if(n.widgetNotif){ any=true; wdef(n,'_wd',true); } f(n.children, inside||!!n.widgetNotif); return; }
+      if(inside||n.widgetName) names.push(n); all.push(n); }); })(design.root||[], false);
+    if(!names.length) return 0;
+    var on=any && !!(sig&&sig.widget_notif), first=-1, boxes=[];
+    names.forEach(function(n){
+      wdef(n,'_wd',true);
+      if(n.widgetName && n.type==='text') wdef(n,'_wt', String((sig&&sig.widget_name)||''));
+      if(!on){ wdef(n,'_wh',true); return; }
+      if(n.visible===false || n._wh) return;
+      var i=all.indexOf(n); if(first<0||i<first) first=i;
+      var w=+n.width||0, h=+n.height||0; boxes.push([(n.cx||0)-w/2,(n.cy||0)-h/2,(n.cx||0)+w/2,(n.cy||0)+h/2]);
+    });
+    for(var k=0;k<first;k++){ var p=all[k], pw=+p.width||0, ph=+p.height||0, x0=(p.cx||0)-pw/2, y0=(p.cy||0)-ph/2;
+      if(boxes.some(function(b){ return x0<b[2] && x0+pw>b[0] && y0<b[3] && y0+ph>b[1]; })) wdef(p,'_gh',true); }
+    return names.length;
+  }
   function widgetInfo(design){ var ws=widgetGroups(design); return ws.map(function(g){ return g.name||g.id||'?'; }); }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
 
@@ -1134,7 +1164,7 @@ module.exports = function (CanvasMod) {
      primul cadru. Se apeleaza repetat pana returneaza true; intre apeluri bucla respira.
      Dupa ce e gata, renderIncremental merge normal (ieftin). Folosita doar cand st.staticCache. */
   function prepareIncremental(cv, design, sig, st, budgetMs){
-    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig); applyNotif(design, sig);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -1242,7 +1272,7 @@ module.exports = function (CanvasMod) {
     return { x0:sp[0]-pd.x-2, y0:y0, x1:sp[1]+pd.x+2, y1:y1 };
   }
   function renderIncremental(cv, design, sig, st){
-    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig); applyNotif(design, sig);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -1333,7 +1363,7 @@ module.exports = function (CanvasMod) {
   }
 
   function render(cv, design, sig, opts){
-    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig); applyNotif(design, sig);
     var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
     if(!design._annot){ annotate(design); design._annot=true; }
@@ -1432,7 +1462,7 @@ module.exports = function (CanvasMod) {
 
   /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
   function mapRect(design, sig){
-    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);      // harta dintr-un widget ascuns nu se gazduieste
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig); applyNotif(design, sig);      // harta dintr-un widget ascuns nu se gazduieste
     var found=null;
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){
       if(found||n.type!=='map'||n.visible===false) return;
@@ -1449,6 +1479,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

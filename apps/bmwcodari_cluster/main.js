@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.96)');
+DBG('main.js incarcat (v0.4.97)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -417,6 +417,7 @@ function startEngine(ctx){
   function numSet(key, def){ try { var v=parseFloat(ctx.settings&&ctx.settings.get&&ctx.settings.get(key)); return (isFinite(v)&&v>0)?v:def; } catch(e){ return def; } }
   /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
   /* bord nou: widgetul implicit al bordului (daca are), altfel fara widget */
+  function widgetName(){ try { return String(R.widgetInfo(engine.curDesign)[widgetState()-1]||''); } catch(e){ return ''; } }
   function widgetSync(){ var d=engine.curDesign; if(d && engine.widgetFor!==d.id){ engine.widgetFor=d.id; try { engine.widgetIdx=R.widgetDefaultIndex(d); } catch(e){ engine.widgetIdx=0; } } }
   function widgetState(){ if(!engine.curDesign) return 0; widgetSync(); return engine.widgetIdx|0; }
   function driveIdxNow(){ return (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes : (ext.driveM!=null) ? ext.driveM : (ext.driveFes!=null ? ext.driveFes : 0); }
@@ -451,7 +452,7 @@ function startEngine(ctx){
       viteza: d.speed||0, turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
-      widget: widgetState(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
+      widget: widgetState(), widget_notif: Date.now()<(engine.notifUntil||0) ? 1 : 0, widget_name: widgetName(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
       putere: kw, putere_max: hpMax/1.35962, cuplu: torque, cuplu_max: nmMax,
       km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: batteryNow()||0, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
@@ -509,7 +510,7 @@ function startEngine(ctx){
     return engine.curDesign.id+'|'+[
       s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
       s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere), Math.round(s.cuplu),
-      R.shiftKey(engine.curDesign, s), s.widget|0, s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
+      R.shiftKey(engine.curDesign, s), s.widget|0, s.widget_notif|0, s.widget_name||'', s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
       Math.round(s.consum_med*10), s.consum_tip, s.mod_condus, s._mapLive?1:0,
       [s.presiune_fl,s.presiune_fr,s.presiune_rl,s.presiune_rr].map(function(x){ return Math.round(x*100); }).join('/'), [s.temp_roata_fl,s.temp_roata_fr,s.temp_roata_rl,s.temp_roata_rr].map(Math.round).join('/'), (s.units&&s.units.press)||'bar',
       (s.units&&s.units.temp)||'c', (s.units&&s.units.speed)||'kmh', (s.units&&s.units.dist)||'km', (s.units&&s.units.power)||'hp', s.ora.h, s.ora.m
@@ -683,7 +684,9 @@ function startEngine(ctx){
   engine.nextWidget = function(why){
     widgetSync();
     var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
-    engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
+    engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara
+    engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
+    engine.notifUntil=engine.widgetIdx ? Date.now()+1800 : 0;      // notificarea de widget: 1,8 secunde
     if(GC) setTimeout(function(){ try { GC(); } catch(e){} }, 300);
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
     /* harta Waze dintr-un widget: se gazduieste doar cat widgetul e vizibil. Reasertam si dupa 2s/6s daca harta nu a aparut. */
@@ -883,7 +886,7 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.96'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.97'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
     if(Flight){ L.push(Flight.memText()); try { L=L.concat(Flight.cgDetail()); } catch(e){} }
@@ -936,7 +939,7 @@ function startEngine(ctx){
   };
   /* pagina de eroare (de fotografiat) */
   engine.errorLines=function(){
-    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.96  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
+    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.97  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
     if(Flight) L.push(Flight.memText());
     if(CRASHNOTE) L.push(CRASHNOTE);
     if(REFUSED.length) L.push('refuzat: '+REFUSED.slice(-2).join(' ; '));
@@ -1123,7 +1126,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.96');
+    L.push('bmwcodari loguri '+code+'  v0.4.97');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
