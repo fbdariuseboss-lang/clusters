@@ -1,0 +1,162 @@
+'use strict';
+/* Citiri suplimentare, DOAR CITIRE: butonul BC, ACC/Distronic, consum, temperatura uleiului din cutie,
+   autonomia electrica si puterea/cuplul din afisajul Sport BMW. Numele semnalelor sunt din catalogul masinii.
+   Fiecare interfata e pornita abia cand bordul ales o foloseste (sau cand deschizi logurile), ca sa nu
+   incarce masina degeaba. NECONFIRMATE pe X4 M: liniile din loguri arata ce vine de fapt. */
+
+var SCALE=[80,160,240,320,400,480,560,640,720,800,880,960,120,200,40];   // enum scalare afisaj Sport -> capatul cadranului
+var EGS={ ecu:0x18, did:'6000', bytes:1, at:0, factor:1, offset:-40, min:-39, max:180, timeoutMs:1000 };
+var DDE={ ecu:0x12, did:'46F0', bytes:1, at:0, factor:1, offset:-40, min:-39, max:180, timeoutMs:1000 };
+
+function find(o,key,depth){
+  if(!o || typeof o!=='object') return undefined;
+  if(o[key]!==undefined) return o[key];
+  if((depth||0)>2) return undefined;
+  for(var k in o){ var r=find(o[k],key,(depth||0)+1); if(r!==undefined) return r; }
+  return undefined;
+}
+function num(x){ return typeof x==='number' && isFinite(x); }
+function short(v){ try { return JSON.stringify(v).slice(0,200); } catch(e){ return String(v); } }
+
+module.exports=function(deps){
+  var on={}, X={};
+  var bc={ last:null, seen:[], presses:0, at:0 };
+  var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
+  var acc={ state:0, set:NaN, bars:NaN, raw:'nu a venit' };
+  var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
+  var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
+  var er={ km:NaN, raw:'nu a venit' };
+
+  /* ---- BC (capatul manetei de semnalizare): 64 cat e apasat ---- */
+  function onStalk(v){
+    var x=find(v,'operationColumnStalks'); if(x===undefined) return;
+    if(bc.seen.length<8 && bc.seen.indexOf(x)<0){ bc.seen.push(x); deps.note('BC maneta valoare noua: '+x); }
+    if(x===64 && bc.last!==64 && Date.now()-bc.at>300){ bc.at=Date.now(); bc.presses++; deps.next(); }
+    bc.last=x;
+  }
+
+  /* ---- afisajul Sport: % din cadran x capatul cadranului ---- */
+  function scaleOf(x,torque){
+    if(typeof x==='string'){ var m=/^_(\d+)$/.exec(x); return m && (torque || m[1]!=='5') ? 8*Number(m[1]) : null; }
+    return num(x) && x>=0 && x<(torque?15:14) ? SCALE[x] : null;
+  }
+  X.feedScaling=function(v){ if(!v) return; sp.rawS=short(v);
+    var p=scaleOf(find(v,'displaySportEnginePowerBaseScalingValue'),false), t=scaleOf(find(v,'displaySportEngineTorqueBaseScalingValue'),true);
+    if(p!==null) sp.pKw=p; if(t!==null) sp.tNm=t; };
+  X.feedSport=function(v){ if(!v) return; sp.raw=short(v);
+    var p=v.displaySportEnginePower, t=v.displaySportEngineTorque;
+    if(num(p) && num(t) && p<=100 && t<=100){ sp.pPct=p; sp.tPct=t; } else { sp.pPct=null; sp.tPct=null; } };
+  /* -> {kw, nm} ca pe afisajul BMW, sau null (atunci ramane calculul din cuplu x turatie) */
+  X.sport=function(){
+    if(sp.pPct===null || !sp.pKw || !sp.tNm) return null;
+    var full=deps.units().power==='hp' ? sp.pKw/1.35962 : sp.pKw;   // cadranul e in unitatea de putere a masinii (CP sau kW)
+    return { kw:sp.pPct/100*full, nm:sp.tPct/100*sp.tNm };
+  };
+
+  /* ---- ACC / limitator: 0 oprit, 1 in asteptare, 2 activ ---- */
+  function onAssist(v){
+    var sym=find(v,'ldmSym'); if(sym===undefined) return;
+    var col=find(v,'ldmSymColor'), set=find(v,'cruiseCtrlSpeedHUD'), bars=find(v,'accBarsHUD');
+    acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC');
+    var isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69);   // DCC / ACC / asistent de condus (fara limitator)
+    acc.state=!isAcc ? 0 : (col===1||col===2||col===4) ? 2 : col===3 ? 1 : 0;
+    acc.set=acc.state && num(set) && set>=1 && set<=330 ? set : NaN;
+    acc.bars=acc.state && num(bars) && bars>=1 && bars<=4 ? bars : NaN;
+  }
+
+  /* ---- consum (calculatorul de bord): valorile sunt x10 ---- */
+  var RESET={ INDIVIDUAL:1, REFUEL:2, CHARGE:3, STARTOFDRIVING:4, LONGTERM:5 };
+  var TIP={ 1:3, 2:1, 3:4, 4:0, 5:2 };   // -> CONSUM_TIPURI din motor
+  function en(x){ return num(x) ? x : RESET[String(x)]; }
+  function val(x){ return num(x) && x>=0 && x<0xfffd ? x/10 : NaN; }
+  function unitName(u){ if(u===1) return 'l/100km'; if(u===2||u===3) return 'mpg'; if(u===4) return 'km/l';
+    var s=String(u).toUpperCase(); return /MPG/.test(s)?'mpg':/KM.?L$|KM_PER_L/.test(s)?'km/l':/100/.test(s)?'l/100km':''; }
+  function onCons(v){
+    cons.raw=short(v);
+    var list=find(v,'bcData')||find(v,'bcData3'); if(!list || !list.length) return;
+    var act=en(find(v,'activeResetLogic')), e=null, i;
+    for(i=0;i<list.length;i++) if(en(list[i].resetOption)===act) e=list[i];
+    if(!e) return;
+    var u=find(v,'consumption'); if(u===undefined) u=find(v,'currentConsumptionCombustion');
+    cons.unit=unitName(u); cons.tip=TIP[act];
+    cons.cur=val(e.consumptionCombustionCurrentDigit!==undefined ? e.consumptionCombustionCurrentDigit : e.currentConsumption);
+    cons.avg=val(e.consumptionCombustionAverageDigit!==undefined ? e.consumptionCombustionAverageDigit : e.consumptionAverage);
+    cons.elCur=val(e.consumptionElectricCurrentDigit);
+    cons.elAvg=val(e.consumptionElectricAverageDigit!==undefined ? e.consumptionElectricAverageDigit : e.consumptionElectricAverage);
+    cons.speed=val(e.speedAverage);
+  }
+
+  /* ---- ulei cutie: intai din semnale (raw - 48); daca nu se schimba niciodata, prin diagnoza 0x22 ---- */
+  function onBds(v){
+    var raw=find(v,'valueTemperatureTransmissionOil');
+    if(!num(raw) || raw===255) return;
+    if(gb.basicFirst===null) gb.basicFirst=raw; else if(raw!==gb.basicFirst) gb.basicOk=true;   // unele masini trimit mereu acelasi numar
+    gb.basic=raw-48;
+  }
+  function gbTemp(){
+    if(gb.basicOk) return gb.basic;
+    return gb.uds!==null && Date.now()-gb.udsAt<60000 ? gb.uds : NaN;
+  }
+  function gbTick(){
+    if(!on.gb || gb.basicOk || gb.busy || Date.now()-gb.since<20000) return;
+    var cd=deps.carData(); if(!cd || cd.demo || !(cd.rpm>300)) return;
+    var i=gb.fails[0]<3 ? 0 : (gb.fails[1]<3 && deps.isDiesel()) ? 1 : -1; if(i<0) return;
+    gb.busy=true;
+    deps.diagRead(i?DDE:EGS).then(function(t){
+      gb.busy=false;
+      if(num(t)){ if(gb.uds===null) deps.note('ulei cutie prin diagnoza '+(i?'DDE 46F0':'EGS 6000')+': '+t+' C'); gb.uds=t; gb.udsAt=Date.now(); gb.fails[i]=0; }
+      else { gb.fails[i]++; gb.why='fara raspuns '+(i?'DDE':'EGS'); }
+    }, function(e){ gb.busy=false; gb.fails[i]++; gb.why=String(e&&e.message||e); });
+  }
+
+  function onRange(v){ er.raw=short(v); var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
+
+  var MEDIA=require('./media_now.js')({ R:deps.R, watch:deps.watchPrivate });
+  var GROUPS={
+    media:  function(){ MEDIA.start(); },
+    bc:     function(){ deps.watch('de.bmw.body.Light', { IndicatorSteeringColumn:onStalk }); },
+    acc:    function(){ deps.watch('de.bmw.infotainment.displaydataserver.DisplayDataServer', { functionalLibraryData:onAssist }); },
+    cons:   function(){ deps.watch('de.bmw.infotainment.resetlogic.ResetLogic2', { bcDataAll:onCons }, 10000); },
+    gb:     function(){ gb.since=Date.now(); deps.watch('de.bmw.infrastructure.analytics.BasicDataSet', { basicDataSet:onBds }, 5000); var t=setInterval(gbTick, 10000); if(t.unref) t.unref(); },
+    erange: function(){ deps.watch('de.bmw.infotainment.KombiIF', { displayRangeElectricVehicle:onRange }, 10000); }
+  };
+  function start(g){ if(on[g]) return; on[g]=true; try { GROUPS[g](); } catch(e){ deps.note('semnal '+g+': '+(e&&e.message||e)); } }
+  X.all=function(){ for(var g in GROUPS) start(g); };
+
+  /* ce foloseste bordul ales (fara imagini: sirurile lungi sunt sarite) */
+  var USES={ acc:/%acc|"signal":"acc/, cons:/%consum|consum|%electric_consum|%viteza_med%|%unit_consumption%/, gb:/temp_cutie|%gearbox_temp%/, erange:/km_electric|%electric_range%/, media:/%song%|%melodie%|%artist%|%album%|"mediaCover":true/ };
+  X.need=function(design, widgets){
+    if(widgets) start('bc');
+    if(!design) return;
+    var s; try { s=JSON.stringify(design.root||[], function(k,v){ return (typeof v==='string' && v.length>300) ? undefined : v; }); } catch(e){ return; }
+    for(var g in USES) if(USES[g].test(s)) start(g);
+  };
+
+  X.fill=function(o){
+    MEDIA.fill(o);
+    o.acc=acc.state; o.acc_viteza=acc.set; o.acc_distanta=acc.bars;
+    o.temp_cutie=gbTemp(); o.km_electric=er.km;
+    if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
+    o.consum_el=cons.elCur; o.consum_el_med=cons.elAvg; o.viteza_med=cons.speed; o.u_consum_txt=cons.unit||'l/100km';
+    return o;
+  };
+  X.key=function(s){ return [s.acc, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src].join('/'); };
+
+  function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
+  X.lines=function(){
+    X.all();
+    var s=X.sport();
+    return [
+      'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
+      'NOU ACC: stare='+acc.state+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
+      'NOU PUTERE sport: '+(s?Math.round(s.kw*1.35962)+'CP '+Math.round(s.nm)+'Nm':'-')+' | cadran '+sp.pKw+'/'+sp.tNm+' % '+sp.pPct+'/'+sp.tPct,
+      'NOU PUTERE brut: '+sp.raw+' | scala '+sp.rawS,
+      'NOU ULEI CUTIE: '+f(gbTemp())+' C | semnal='+f(gb.basic===null?NaN:gb.basic)+(gb.basicOk?' (se schimba)':' (inca neschimbat)')+' diagnoza='+(gb.uds===null?gb.why:gb.uds),
+      'NOU CONSUM: acum='+f(cons.cur)+' mediu='+f(cons.avg)+' '+cons.unit+' | electric '+f(cons.elCur)+'/'+f(cons.elAvg)+' | viteza medie '+f(cons.speed),
+      'NOU CONSUM brut: '+cons.raw,
+      MEDIA.line(),
+      'NOU AUTONOMIE electrica: '+f(er.km)+' km | '+er.raw
+    ];
+  };
+  return X;
+};

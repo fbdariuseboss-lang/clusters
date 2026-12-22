@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.4.98",
+  "version": "0.4.99",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -81,19 +81,78 @@
 
   "//signals": "Nume REALE confirmate din bimmer-lab/apps/cluster_themes (merg pe ID7). Vezi SIGNAL_MAP din main.js pentru maparea la placeholdere.",
   "signals": {
-    "de.bmw.infotainment.vehicle.CDS": { "statusEngineSpeed2": "rs", "statusEngineTemperature": "rs" },
-    "de.bmw.infotainment.vehicle.Vehicle2": { "statusCarSpeed2": "rs", "statusVehiclePartType": "rs" },
-    "de.bmw.infotainment.KombiIF": { "statusRangeTankStatus": "rs" },
-    "de.bmw.infrastructure.EnvironmentalInformation": { "ExteriorTemperature": "s" },
-    "de.bmw.infrastructure.VehicleInformation": { "statusGearboxDrive": "s", "DataPowerTrain2": "s" },
-    "de.bmw.infotainment.drivingexcitement.FES": { "statusActualValueTorque2": "rs", "statusFESVehicleDynamicSwitchHMI": "rs", "statusVehicleDynamicEngine": "rs" },
-    "de.bmw.infotainment.misc.MDrive": { "controlDisplayMSystems": "rs", "dataDisplayGearbox": "rs" },
-    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": { "_instances": "SystemFunctionsInternalTasuInst1", "_methods": [ "sendTasuRequest" ], "_broadcasts": [ "sendTasuResponse" ], "_optional": "procentul bateriei la plug-in hibrid" },
-    "de.bmw.infotainment.vehicle.Vehicle": { "statusNewCurrentUnitsStatusExt": "rs" },
-    "de.bmw.infrastructure.VehicleCondition": { "VehicleCondition": "s" },
-
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs",
+      "statusVehiclePartType": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "statusRangeTankStatus": "rs",
+      "displayRangeElectricVehicle": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "statusActualValueTorque2": "rs",
+      "statusFESVehicleDynamicSwitchHMI": "rs",
+      "statusVehicleDynamicEngine": "rs",
+      "statusVehicleDynamicEngineScaling": "rs"
+    },
+    "de.bmw.infotainment.misc.MDrive": {
+      "controlDisplayMSystems": "rs",
+      "dataDisplayGearbox": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ],
+      "_optional": "procentul bateriei la plug-in hibrid"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "statusNewCurrentUnitsStatusExt": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "VehicleCondition": "s"
+    },
     "//NECONFIRMATE": "ACC/Distronic, limitator, semnalizare, frana de mana, kW baterie NU exista in codul bimmer-lab. Adauga obiectul+membrul real aici dupa ce il confirmi pe unitate (vezi README).",
-    "de.bmw.infotainment.vehicle.TPMS": { "statusTyrePressure": "r", "statusTyreTemperature": "r", "_optional": "presiunea si temperatura rotilor" },
-    "de.bmw.infotainment.vehicle.VIN": { "statusVin": "rs", "_optional": true }
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "statusTyrePressure": "r",
+      "statusTyreTemperature": "r",
+      "_optional": "presiunea si temperatura rotilor"
+    },
+    "de.bmw.infotainment.vehicle.VIN": {
+      "statusVin": "rs",
+      "_optional": true
+    },
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {"playerMetadata":"rs","mainMenuMetadata":"rs","coverArt":"rs","_optional":"melodia, artistul si coperta"},
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {"_instances":["CarPlayMedia","AndroidAutoProjected","ExternalDeviceBtA","ExternalDeviceBtB","ExternalDeviceUsbFrontA","ExternalDeviceUsbFrontB","OnlineEntertainmentComponent_1","MusicCollectionInstanceFront"],"currentItemMetadata":"rs","_optional":"coperta albumului"},
+    "de.bmw.body.Light": {
+      "IndicatorSteeringColumn": "rs",
+      "_optional": "butonul BC pentru widgeturi"
+    },
+    "de.bmw.infotainment.displaydataserver.DisplayDataServer": {
+      "functionalLibraryData": "rs",
+      "_optional": "ACC / Distronic"
+    },
+    "de.bmw.infrastructure.analytics.BasicDataSet": {
+      "basicDataSet": "rs",
+      "_optional": "temperatura uleiului din cutie"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic2": {
+      "bcDataAll": "rs",
+      "_optional": "consumul din calculatorul de bord"
+    }
   }
 }

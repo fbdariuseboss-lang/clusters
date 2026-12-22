@@ -86,7 +86,7 @@ function DBGSYNC(m){
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
-DBG('main.js incarcat (v0.4.98)');
+DBG('main.js incarcat (v0.4.99)');
 /* PRINDE cauza crash-ului (kit-ul crapa in app.start() inainte sa ajunga la noi) */
 process.on('unhandledRejection', function(e){ DBGSYNC('REJECT ' + (e && (e.stack || e.message) || e)); });
 process.on('uncaughtException', function(e){ DBGSYNC('UNCAUGHT ' + (e && (e.stack || e.message) || e)); });
@@ -339,6 +339,21 @@ function startEngine(ctx){
      refuza orice altceva). Aceeasi citire ca in shared/hud.js (MIT). Pe o masina care nu raspunde se intreaba de cel mult 3 ori. */
   var BAT={ soc:null, at:0, miss:0, why:'inca nu am intrebat', rd:null, busy:false, next:Date.now()+30000 };
   var HV_SOC={ ecu:0x07, did:'DDBC', bytes:2, at:0, factor:0.1, offset:0, min:0, max:100, timeoutMs:1000 };
+  var diagP=null;
+  function diagReader(){
+    if(!diagP){ var Link=require('./kit/readonly-diag').ReadOnlyDiag, Reader=require('./kit/dids').DidReader, link=new Link(ctx.signals, log), rd=new Reader(link, { ecu:0x07 });
+      diagP=Promise.resolve(link.init()).then(function(){ BAT.rd=rd; return rd; }, function(e){ diagP=null; throw e; }); }
+    return diagP;
+  }
+  function diagRead(spec){ return diagReader().then(function(rd){ return rd.read(spec); }); }
+  var sigW=null;
+  var X=require('./extra_signals.js')({
+    watch:function(iface, handlers, pollMs){ if(sigW && sigW.watch) sigW.watch(iface,'1',handlers,log, pollMs?{ pollMs:pollMs }:undefined); },
+    watchPrivate:function(iface, inst, handlers, pollMs){ if(ctx.signals && ctx.signals.watch) ctx.signals.watch(iface, inst, handlers, log, { pollMs:pollMs }); },   // fara inregistrare: titlurile nu ajung in loguri
+    R:R, diagRead:diagRead, note:function(t){ diagAdd(t); }, next:function(){ engine.nextWidget('BC'); },
+    carData:function(){ return car?car.data():null; }, units:function(){ return unitsNow(); }, isDiesel:function(){ return engine.motor==='diesel'; }
+  });
+  var needFor=null;
   engine.batteryTick=function(force){
     var now=Date.now();
     if(BAT.busy || (!force && now<BAT.next)) return null;
@@ -348,12 +363,7 @@ function startEngine(ctx){
     BAT.busy=true; BAT.next=now+60000;
     function fail(why){ BAT.busy=false; BAT.miss++; BAT.why=why; if(BAT.miss===1) diagAdd('baterie: fara raspuns ('+why+')'); }
     try {
-      if(!BAT.rd){
-        var Link=require('./kit/readonly-diag').ReadOnlyDiag, Reader=require('./kit/dids').DidReader, link=new Link(ctx.signals, log);
-        BAT.rd=new Reader(link, { ecu:0x07 });
-        return Promise.resolve(link.init()).then(function(){ BAT.busy=false; return engine.batteryTick(true); }, function(e){ fail(String(e&&e.message||e)); });
-      }
-      return BAT.rd.read(HV_SOC).then(function(v){
+      return diagRead(HV_SOC).then(function(v){
         if(typeof v!=='number') return fail((BAT.rd.raws[BAT.rd.key(HV_SOC)]||{}).why||'?');
         if(BAT.soc==null) diagAdd('baterie HV: '+v.toFixed(1)+'% (SME DDBC)');
         BAT.busy=false; BAT.soc=v; BAT.at=Date.now(); BAT.miss=0; BAT.next=Date.now()+5000;
@@ -383,6 +393,8 @@ function startEngine(ctx){
     'de.bmw.infotainment.KombiIF': { 'statusRangeTankStatus': function(v){ if(v){ try { ext.rawRange=JSON.stringify(v).slice(0,420); } catch(e){} if(v.fluidLevelFuelTank!=null)ext.fuelL=v.fluidLevelFuelTank; if(v.range!=null)ext.rangeKm=v.range; } }, '$pollMs':5000 },
     'de.bmw.infotainment.drivingexcitement.FES': { 'statusVehicleDynamicEngine': function(v){   // ce arata afisajul sport BMW (% din maxim; 255 = nimic) - doar pentru comparatie in loguri
       if(!v) return; ext.sportP=v.displaySportEnginePower; ext.sportT=v.displaySportEngineTorque;
+      X.feedSport(v);
+    }, 'statusVehicleDynamicEngineScaling': function(v){ X.feedScaling(v);
     }, 'statusFESVehicleDynamicSwitchHMI': function(v){
       if(!v) return; var m=v.actualValueModeDrivingExperience;
       if(ext.fesRaw!==String(m)){ ext.fesRaw=String(m); diagAdd('mod condus brut: '+ext.fesRaw); }
@@ -432,6 +444,9 @@ function startEngine(ctx){
     var torque=(!d.demo && TQ.nm!=null) ? TQ.nm : ((typeof d.torque==='number')?d.torque:0), rpm=d.rpm||0;
     if(!d.demo) engine.torqueLines();   // tine minte si varfurile afisajului sport BMW
     var kw = Math.max(0, torque*rpm/9549);
+    var sport = d.demo ? null : X.sport();   // cifrele de pe afisajul Sport BMW, cand masina le da
+    if(sport){ kw=sport.kw; torque=sport.nm; }
+    if(engine.curDesign && needFor!==engine.curDesign){ needFor=engine.curDesign; X.need(engine.curDesign, engine.widgetCount()>0); }
     // FUEL: fluidLevelFuelTank e in LITRI -> procent = litri / capacitate * 100. Capacitatea din Setari (default 60L).
     var tankL = numSet('rezervor', 60);
     var fuelPct = (ext.fuelL!=null)? Math.max(0,Math.min(100, ext.fuelL/tankL*100)) : (d.demo? 60 : 0);
@@ -448,7 +463,7 @@ function startEngine(ctx){
     var gn=gearNum(d);
     // %gear_number%: treapta efectiva 1..8 DOAR cand mergi inainte; gol (0) in P / R / N
     var cutie = (stg==='P'||stg==='R'||stg==='N') ? 0 : ((gn>=1&&gn<=8)? gn : 0);
-    return tyreSig({
+    return X.fill(tyreSig({
       viteza: d.speed||0, turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
@@ -463,7 +478,7 @@ function startEngine(ctx){
       shift_stop: (function(){ try { return +ctx.settings.get('shift_stop')||6000; } catch(x){ return 6000; } })(),
       shift_blink: (Date.now()/125|0)&1,   // faza de clipire peste stop
       ora: { h: now.getUTCHours(), m: now.getUTCMinutes() }   // getUTC* fiindca `now` e deja UTC+offset
-    });
+    }));
   }
 
   var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
@@ -510,7 +525,7 @@ function startEngine(ctx){
     return engine.curDesign.id+'|'+[
       s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
       s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere), Math.round(s.cuplu),
-      R.shiftKey(engine.curDesign, s), s.widget|0, s.widget_notif|0, s.widget_name||'', s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
+      R.shiftKey(engine.curDesign, s), X.key(s), s.widget|0, s.widget_notif|0, s.widget_name||'', s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
       Math.round(s.consum_med*10), s.consum_tip, s.mod_condus, s._mapLive?1:0,
       [s.presiune_fl,s.presiune_fr,s.presiune_rl,s.presiune_rr].map(function(x){ return Math.round(x*100); }).join('/'), [s.temp_roata_fl,s.temp_roata_fr,s.temp_roata_rl,s.temp_roata_rr].map(Math.round).join('/'), (s.units&&s.units.press)||'bar',
       (s.units&&s.units.temp)||'c', (s.units&&s.units.speed)||'kmh', (s.units&&s.units.dist)||'km', (s.units&&s.units.power)||'hp', s.ora.h, s.ora.m
@@ -878,6 +893,7 @@ function startEngine(ctx){
     engine.tyreLines().forEach(function(x){ L.push(x); });
     engine.torqueLines().forEach(function(x){ L.push(x); });
     L.push('FUEL: litri='+(ext.fuelL==null?'-':ext.fuelL)+' | autonomie='+(ext.rangeKm==null?'-':ext.rangeKm)+'km | tractiune setata='+(function(){ try { return ctx.settings.get('vehicle_traction'); } catch(e){ return '?'; } })());
+    X.lines().forEach(function(x){ L.push(x); });
     if(ext.rawRange) L.push('KombiIF brut: '+ext.rawRange);
     (engine.bcCandidates||[]).slice(0,20).forEach(function(x){ L.push('  BC? '+x); });
     return L;
@@ -887,7 +903,7 @@ function startEngine(ctx){
     var now=Date.now(), mu=process.memoryUsage(), d=null; try { d=car?car.data():null; } catch(e){}
     var rss=Math.round(mu.rss/1048576); if(rss>rssPeak) rssPeak=rss;
     var last=HIST.slice(-30), lagMax=0; last.forEach(function(h){ if(h.lag>lagMax) lagMax=h.lag; }); var h=HIST[HIST.length-1]||{};
-    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.98'+(engine.liveFrozen?'  (INGHETAT)':'')];
+    var L=['=== LIVE '+new Date(now).toISOString().slice(11,19)+'  v0.4.99'+(engine.liveFrozen?'  (INGHETAT)':'')];
     L.push('bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id)+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+' | mod sigur='+safeLvl()+' | GPU='+(gpu?(gpu.live?'live '+gpu.shownCount()+'/'+gpu.pieces.length:'pregatire'):'oprit'+(gpuOff?' ('+String(gpuOff).slice(0,40)+')':'')));
     L.push('memorie: '+rss+'MB (varf '+rssPeak+') pixeli='+Math.round((mu.external||0)/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+'MB gc='+(GC?'da':'NU'));
     if(Flight){ L.push(Flight.memText()); try { L=L.concat(Flight.cgDetail()); } catch(e){} }
@@ -940,7 +956,7 @@ function startEngine(ctx){
   };
   /* pagina de eroare (de fotografiat) */
   engine.errorLines=function(){
-    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.98  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
+    var s=engine.status(), L=['=== '+s.title, s.detail, 'v0.4.99  '+new Date().toISOString().slice(11,19)+'  bord='+(engine.curDesign?(engine.curDesign.name||engine.curDesign.id):'OFF')+'  mod sigur='+safeLvl()];
     if(Flight) L.push(Flight.memText());
     if(CRASHNOTE) L.push(CRASHNOTE);
     if(REFUSED.length) L.push('refuzat: '+REFUSED.slice(-2).join(' ; '));
@@ -1093,7 +1109,7 @@ function startEngine(ctx){
     return all.filter(function(p){ return top.test(p); }).concat(all.filter(function(p){ return !top.test(p); }));
   }
   /* RAPORTUL SCURT (cel de pe ecran, ~3-4 pagini): doar ce conteaza. Varianta completa (tot ce era inainte) pleaca atasata la "Trimite" si ramane in engine.logFull */
-  var KEEP=/^(ROTI|motor:|CUPLU|BATERIE|bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
+  var KEEP=/^(NOU |ROTI|motor:|CUPLU|BATERIE|bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
   function buildReport(code){
     var full=buildFullReport(code); engine.logFull=full;
     var src=full.split('\n'), out=[], i, n=0;
@@ -1127,7 +1143,7 @@ function startEngine(ctx){
     var dPct=Math.round(100*dAvg/(W*H));
     var kbps=(S.bytes/1024)/el;
     var L=[];
-    L.push('bmwcodari loguri '+code+'  v0.4.98');
+    L.push('bmwcodari loguri '+code+'  v0.4.99');
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
     L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
@@ -1175,6 +1191,7 @@ function startEngine(ctx){
       if(SCAN.par.length){ var gp=goodPar(); L.push('PARAMETRI utili catalog ('+gp.length+' din '+SCAN.par.length+'; lista completa in fisierul trimis):'); for(var pi=0;pi<gp.length&&pi<40;pi++) L.push('  P '+gp[pi]); }
       try { if(gpu && gpu.stepMax!=null) L.push('INCARCARE GPU: pas maxim='+gpu.stepMax+'ms ('+(gpu.stepWho||'?')+') | total pregatire='+Math.round(gpu.prepMs||0)+'ms'); } catch(e){}
       L.push('CUTIE MDrive.dataDisplayGearbox: program='+(ext.mProg||'nu a venit')+' | brut='+ext.mProgRaw+(ext.mProgAt?' | acum '+Math.round((Date.now()-ext.mProgAt)/1000)+'s':''));
+      L=L.concat(X.lines());
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('PUTERE: kW='+fmt(sig.putere,1)+' = '+fmt(sig.putere*1.35962,0)+'CP | cuplu='+fmt(sig.cuplu,0)+'Nm la rpm='+sig.turatie+' | max '+fmt(sig.putere_max*1.35962,0)+'CP / '+fmt(sig.cuplu_max,0)+'Nm (Setari hp/nm)');
       L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
@@ -1288,7 +1305,7 @@ function startEngine(ctx){
   };
 
   try {
-    var sigTap=engine.recTap(ctx.signals), cctx={}; for(var ck in ctx) cctx[ck]=ctx[ck]; cctx.signals=sigTap;
+    var sigTap=engine.recTap(ctx.signals), cctx={}; for(var ck in ctx) cctx[ck]=ctx[ck]; cctx.signals=sigTap; sigW=sigTap; needFor=null;
     car = new Car(cctx, ['rpm','speed','temps','gear'], extra);
     try { car.setRedline(redlineFor(engine.curDesign)); } catch(e){}
     try { if(ctx.signals && ctx.signals.watch){ sigTap.watch('de.bmw.infrastructure.VehicleInformation','1',{ statusGearboxDrive:function(v){ gbOnData('gb',v); }, DataPowerTrain2:function(v){ gbOnData('pt',v); } }, log).then(function(s){ DBG('cutie: watcher propriu '+(s&&s.error?'eroare '+s.error:'ok')); }, function(e){ DBG('cutie watcher: '+(e&&e.message||e)); }); } } catch(e){ DBG('cutie watcher exc: '+(e&&e.message||e)); }

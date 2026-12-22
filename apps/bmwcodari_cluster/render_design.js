@@ -26,7 +26,7 @@ module.exports = function (CanvasMod) {
   /* ---- liste (identice cu configuratorul) ---- */
   var DRIVE_MODES = ['COMFORT','COMFORT+','ECO PRO','ECO PRO INDIVIDUAL','ECO PRO PLUS','SPORT','SPORT+','SPORT INDIVIDUAL','HYBRID','XTRABOOST','ELECTRIC','ADAPTIVE'];
   var GEAR_MODE = ['D','S','N','R','M','P'];   // litera selectorului: 0=D 1=S 2=N 3=R 4=M 5=P
-  var CONSUM_TIPURI = ['ULTIMA CALATORIE','DE LA ALIMENTARE','DIN FABRICA','TRIP CURENT'];
+  var CONSUM_TIPURI = ['ULTIMA CALATORIE','DE LA ALIMENTARE','DIN FABRICA','TRIP CURENT','DE LA INCARCARE'];
 
   /* ---- conversii unitati ---- */
   function cSpeed(v,u){ return u==='mph'? v*0.621371 : v; }
@@ -58,7 +58,7 @@ module.exports = function (CanvasMod) {
     '%torque%':'%cuplu%','%torque_max%':'%cuplu_max%','%power_max%':'%putere_max%',
     '%max_power%':'%putere_max%','%max_torque%':'%cuplu_max%',
     '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%','%vehicle_traction%':'%tractiune%','%traction%':'%tractiune%',
-    '%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
+    '%song%':'%melodie%','%gearbox_temp%':'%temp_cutie%','%acc%':'%acc_stare%','%acc_speed%':'%acc_viteza%','%acc_distance%':'%acc_distanta%','%electric_range%':'%km_electric%','%unit_consumption%':'%u_consum%','%speed_avg%':'%viteza_med%','%electric_consumption%':'%consum_el%','%electric_consumption_avg%':'%consum_el_med%','%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
     t=CANON[t]||t;
@@ -93,6 +93,18 @@ module.exports = function (CanvasMod) {
       case '%temp_roata_rl%': return isFinite(sig.temp_roata_rl) ? String(Math.round(cTemp(sig.temp_roata_rl,u.temp))) : '--';
       case '%presiune_rr%': return fPress(sig.presiune_rr,u.press);
       case '%temp_roata_rr%': return isFinite(sig.temp_roata_rr) ? String(Math.round(cTemp(sig.temp_roata_rr,u.temp))) : '--';
+      case '%temp_cutie%': return isFinite(sig.temp_cutie) ? String(Math.round(cTemp(sig.temp_cutie,u.temp))) : '--';
+      case '%acc_stare%': return sig.acc>0 ? 'ACC' : '';
+      case '%acc_viteza%': return isFinite(sig.acc_viteza) ? String(sig.acc_viteza) : '--';
+      case '%acc_distanta%': return isFinite(sig.acc_distanta) ? String(sig.acc_distanta) : '--';
+      case '%km_electric%': return isFinite(sig.km_electric) ? String(Math.round(cDist(sig.km_electric,u.dist))) : '--';
+      case '%u_consum%': return sig.u_consum_txt||'l/100km';
+      case '%viteza_med%': return isFinite(sig.viteza_med) ? String(Math.round(sig.viteza_med)) : '--';
+      case '%consum_el%': return isFinite(sig.consum_el) ? sig.consum_el.toFixed(1) : '--';
+      case '%consum_el_med%': return isFinite(sig.consum_el_med) ? sig.consum_el_med.toFixed(1) : '--';
+      case '%melodie%': return sig.melodie||'';
+      case '%artist%': return sig.artist||'';
+      case '%album%': return sig.album||'';
       case '%u_presiune%': return u.press==='psi'?'psi':u.press==='kpa'?'kPa':'bar';
       case '%ora%': { var o=sig.ora||{h:0,m:0}; return (''+o.h).replace(/^(\d)$/,'0$1')+':'+(''+o.m).replace(/^(\d)$/,'0$1'); }
       case '%u_viteza%': return uLbl('speed',u.speed);
@@ -106,8 +118,9 @@ module.exports = function (CanvasMod) {
     '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%cuplu%','%cuplu_max%','%putere%','%putere_max%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%tractiune%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   TOKENS.push('%max_power%','%max_torque%','%battery_percent%','%battery_kw%','%consumption%','%consumption_type%','%consumption_avg%','%street_name%','%vehicle_traction%','%traction%');
   TOKENS.push('%presiune_fl%','%presiune_fr%','%presiune_rl%','%presiune_rr%','%temp_roata_fl%','%temp_roata_fr%','%temp_roata_rl%','%temp_roata_rr%','%u_presiune%','%tyre_fl%','%tyre_fr%','%tyre_rl%','%tyre_rr%','%tyre_temp_fl%','%tyre_temp_fr%','%tyre_temp_rl%','%tyre_temp_rr%','%unit_pressure%');
+  ['gearbox_temp','acc','acc_speed','acc_distance','electric_range','unit_consumption','speed_avg','electric_consumption','electric_consumption_avg','temp_cutie','acc_stare','acc_viteza','acc_distanta','km_electric','u_consum','viteza_med','consum_el','consum_el_med','song','melodie','artist','album'].forEach(function(n){ TOKENS.push('%'+n+'%'); });
   /* Semnal min/max la animatii: numar SAU placeholder in unitati de baza, ex. "%power_max%" (kW), "%torque_max%" (Nm), cu optional *0.8 sau /2 */
-  var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km'};
+  var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km','%temp_cutie%':'temp_cutie','%acc_viteza%':'acc_viteza','%km_electric%':'km_electric'};
   function bval(sig,v){
     if(typeof v==='number') return v; if(v==null) return 0;
     var m=/^\s*(%\w+%)\s*(?:([*\/])\s*(-?[\d.]+))?\s*$/.exec(String(v));
@@ -117,7 +130,18 @@ module.exports = function (CanvasMod) {
     if(k!=null && isFinite(k)) x = m[2]==='*' ? x*k : (k? x/k : x);
     return x;
   }
-  function applyTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
+  function rawTokens(sig,s){ s=s||''; for(var i=0;i<TOKENS.length;i++){ if(s.indexOf(TOKENS[i])>=0) s=s.split(TOKENS[i]).join(token(sig,TOKENS[i])); } return s; }
+  /* FONTURILE de pe masina n-au diacritice: litera cu semn -> litera simpla (altfel dispare din text) */
+  var PLAIN={'\u0103':'a','\u0102':'A','\u00e2':'a','\u00c2':'A','\u00ee':'i','\u00ce':'I','\u0219':'s','\u0218':'S','\u015f':'s','\u015e':'S','\u021b':'t','\u021a':'T','\u0163':'t','\u0162':'T','\u00df':'ss','\u00f8':'o','\u00d8':'O','\u0142':'l','\u0141':'L','\u0111':'d','\u0110':'D','\u2018':"'",'\u2019':"'",'\u201c':'"','\u201d':'"','\u2026':'...','\u2013':'-','\u2014':'-'};
+  function plain(s){
+    if(!/[^\u0000-\u007f\u00b0]/.test(s)) return s;
+    return s.replace(/[^\u0000-\u007f\u00b0]/g, function(ch){
+      if(PLAIN[ch]!==undefined) return PLAIN[ch];
+      try { var d=ch.normalize('NFD').replace(/[\u0300-\u036f]/g,''); if(/^[\u0020-\u007e]+$/.test(d)) return d; } catch(e){}
+      return ch;
+    });
+  }
+  function applyTokens(sig,s){ return plain(rawTokens(sig,s)); }
 
   /* ---- conditii ---- */
   function condThreshold(sig,c){
@@ -162,6 +186,7 @@ module.exports = function (CanvasMod) {
   function effective(sig,layer){
     var e={}; for(var k in layer) e[k]=layer[k];
     if(layer._wh) e.visible=false;
+    if(layer.mediaCover && sig.cover_src) e.src=sig.cover_src;   // coperta albumului in locul imaginii stratului
     if(layer._wt!=null) e.text=layer._wt;                                                     // "text notificare widget" = numele widgetului activ
     if(e.unitSrc && e.text) e.text=convLiterals(sig,e.text,e.unitSrc);                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){
@@ -201,7 +226,16 @@ module.exports = function (CanvasMod) {
 
   /* ---- fonturi: mapare familii configurator -> familii coapte in kit ---- */
   function fontKey(f){ f=String(f||'').toLowerCase(); var h=f.split(' \u2014 ')[0].trim(); var m={'label':'label','bold':'bold','numeric':'num','gear':'gear','light':'light','bmw m':'bmwm','orbitron':'orbitron','michroma':'michroma','outfit':'outfit','barlow condensed':'barlowcond','dseg7':'dseg7','square 721':'square721','gear-displays m':'gear_m','gear displays m':'gear_m','gear_m':'gear_m'}; return m[h]||m[f]||f; }
-  function famOf(e){
+  /* fonturile cu putine litere: ce au de fapt. Textul care cere altceva se scrie cu "bold", ca sa nu piarda litere */
+  var ONLY={ num:' %+,-./0123456789:CDFHKLMNOPRSTVWabghikmprsx\u00b0', light:' %+,-./0123456789:CDFHKLMNOPRSTVWabghikmprsx\u00b0',
+    gear:'-0123456789DMNPRS ', gear_m:' +-.0123456789:DMNPRS', dseg7:' -./0123456789:' };
+  function famOf(e, str){
+    var fam=famBase(e), set=ONLY[fam]; if(!set) return fam;
+    var t=str!=null ? String(str) : plain(String(e.text||'').replace(/%[a-z_0-9]+%/gi,''));
+    for(var i=0;i<t.length;i++) if(t.charAt(i)!=='\n' && set.indexOf(t.charAt(i))<0) return 'bold';
+    return fam;
+  }
+  function famBase(e){
     var f=fontKey(e.font);
     /* fonturi REALE din headunit alese explicit in configurator -> le folosim direct */
     if(f==='label'||f==='bold'||f==='num'||f==='gear'||f==='light'||f==='cjk'
@@ -406,6 +440,8 @@ module.exports = function (CanvasMod) {
   /* DECUPARE LA PIXELII VIZIBILI (anti-OOM pe MGU): imaginea ramane cu w/h originale (pozitionare, _ob, bbox),
      dar data tine doar dreptunghiul cu alfa > 0: dx,dy,dw,dh. Ce e in afara e transparent oricum, deci desenul e
      identic la pixel. Bordurile cu overlay-uri pe tot ecranul (iDrive 8: 65MB -> ~19MB) nu mai umplu memoria. */
+  function putImage(key, data, w, h){ var im={ w:w, h:h, data:data }; finishOpaque(im,0,0,w-1,h-1); im.dx=0; im.dy=0; im.dw=w; im.dh=h; imgCache[key]=im; }
+  function hasImage(key){ return !!imgCache[key]; }
   function cropToOpaque(im){
     var ob=im._ob, w=im.w, h=im.h;
     if(!ob || ob.empty){ im.data=new Uint8Array(4); im.dx=0; im.dy=0; im.dw=1; im.dh=1; return; }
@@ -638,7 +674,7 @@ module.exports = function (CanvasMod) {
     if(t==='text'){
       var str=applyTokens(sig,e.text||''); var lines=str.split('\n');
       var size=Math.round((e.fontSize||40)*e._scale), lh=(e.fontSize||40)*1.1*e._scale;
-      var fam=famOf(e), color=colAlpha(e.color||'#ffffff',op);
+      var fam=famOf(e,str), color=colAlpha(e.color||'#ffffff',op);
       var ax = cx + (e.align==='left'? -w/2 : e.align==='right'? w/2 : 0);
       var sy = -(lines.length-1)*lh/2;
       for(var i=0;i<lines.length;i++){
@@ -780,7 +816,7 @@ module.exports = function (CanvasMod) {
   }
 
   /* ---- intra in conditii: adnoteaza _kind pt. conversie unitate prag ---- */
-  var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',temp_roata_fl:'temp',temp_roata_fr:'temp',temp_roata_rl:'temp',temp_roata_rr:'temp',consum:'cons',consum_med:'cons'};
+  var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',temp_roata_fl:'temp',temp_roata_fr:'temp',temp_roata_rl:'temp',temp_roata_rr:'temp',temp_cutie:'temp',km_electric:'dist',consum:'cons',consum_med:'cons'};
   var _bars=Object.create(null);   // id -> bara M (pentru "ataseaza la linia barei")
   function annotate(design){
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ if(n.type==='mbar'&&n.id) _bars[n.id]=n; }); });
@@ -890,7 +926,7 @@ module.exports = function (CanvasMod) {
     if(n.attachTo) return true;                       // urmareste varful unei bare M
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
-    if(n.type==='map' || n.type==='mbar') return true;
+    if(n.type==='map' || n.type==='mbar' || n.mediaCover) return true;
     if(n.type==='text' && /%[^%]+%/.test(n.text||'')) return true;
     return false;
   }
@@ -1091,13 +1127,13 @@ module.exports = function (CanvasMod) {
     if(layer.type==='text'){
       var size=Math.abs((e.fontSize||40)*e._scale)||1;
       var lines=String(applyTokens(sig, e.text||'')).split('\n'), tw=0;
-      var pr=textProbe(famOf(e)), isz=Math.round(size);
+      var tf=famOf(e,lines.join('\n')), pr=textProbe(tf), isz=Math.round(size);
       if(pr){   // bbox pe glifele reale: lungimea fiecarei linii + extinderea verticala a familiei (inainte: ~3x mai mare)
         try {
           var lh2=(e.fontSize||40)*1.1*e._scale, sy2=-(lines.length-1)*lh2/2, ax2=cx+(e.align==='left'?-w/2:e.align==='right'?w/2:0), al=e.align||'center';
           var bx0=1e9, by0=1e9, bx1=-1e9, by1=-1e9, mg=isz*0.2+4, vm=isz*0.04+2;
           for(var li=0; li<lines.length; li++){
-            var lw2=cv.textWidth(lines[li], isz, {font:famOf(e), literal:true});
+            var lw2=cv.textWidth(lines[li], isz, {font:famOf(e,lines.join('\n')), literal:true});
             var lx0=al==='center'?ax2-lw2/2:(al==='right'?ax2-lw2:ax2), yb=cy+sy2+li*lh2+isz*0.34;
             if(lx0-mg<bx0)bx0=lx0-mg; if(lx0+lw2+mg>bx1)bx1=lx0+lw2+mg;
             if(yb+pr.top*isz-vm<by0)by0=yb+pr.top*isz-vm; if(yb+pr.bot*isz+vm>by1)by1=yb+pr.bot*isz+vm;
@@ -1105,7 +1141,7 @@ module.exports = function (CanvasMod) {
           return { x0:bx0, y0:by0, x1:bx1, y1:by1 };
         } catch(_){}
       }
-      try { for(var i=0;i<lines.length;i++){ var lw=cv.textWidth(lines[i], Math.round(size), {font:famOf(e), literal:true}); if(lw>tw)tw=lw; } } catch(_){ tw=w; }
+      try { for(var i=0;i<lines.length;i++){ var lw=cv.textWidth(lines[i], Math.round(size), {font:famOf(e,lines.join('\n')), literal:true}); if(lw>tw)tw=lw; } } catch(_){ tw=w; }
       // acopera orice aliniere (stanga/dreapta/centru) fara sa umfle la tot ecranul pt. texte mari:
       // marginea maxima de o parte = max(w/2, tw-w/2, tw/2); + o bordura pt. anti-aliasing.
       hx = Math.max(w/2, tw - w/2, tw/2) + size*0.5 + 12;
@@ -1485,6 +1521,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { putImage: putImage, hasImage: hasImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

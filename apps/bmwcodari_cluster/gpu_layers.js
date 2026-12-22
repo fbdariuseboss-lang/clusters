@@ -228,7 +228,7 @@ function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) r
 
 /* un strat poate merge pe GPU: imagine care se ROTESTE, fara alte animatii care i-ar schimba forma */
 function candidate(n) {
-  if (!n || n.type !== 'image' || !n.src || n.visible === false) return false;
+  if (!n || n.type !== 'image' || !n.src || n.visible === false || n.mediaCover) return false;
   if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;   // progress / overlay de culoare: doar pe calea CPU (motorul le randeaza)
   if (n.attachTo) return false;
   var b = n.bindings || [], hasRot = false, i;
@@ -245,7 +245,7 @@ function candidate(n) {
 /* highlight "clip" prins de o bara M (se muta cu linia alba): pe CPU inseamna sute de mii de pixeli recompusi la
    fiecare schimbare; pe GPU trimitem doar pozitia noua */
 function followCandidate(n) {
-  if (!n || n.type !== 'image' || !n.src || n.visible === false || !n.clip || !n.attachTo) return false;
+  if (!n || n.type !== 'image' || !n.src || n.visible === false || !n.clip || !n.attachTo || n.mediaCover) return false;
   if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;
   var b = n.bindings || [], c = n.conditions || [], i;
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
@@ -457,7 +457,7 @@ function createGpu(R, design, opts) {
 
   /* ---- text: atlas cu glifele necesare + zona stratului ---- */
   function prepText(p) {
-    var n = p.leaf, e = R.effective({}, n), size = Math.round((e.fontSize || 40) * e._scale) || 1, fam = R.famOf(e);
+    var n = p.leaf, e = R.effective({}, n), size = Math.round((e.fontSize || 40) * e._scale) || 1, fam = R.famOf(e, p.spec.chars);
     var f = opts.fonts.get(fam, size, 'A');
     if (!f || !f.alpha) { p.dead = true; return; }
     var sc = size / f.size, cells = {}, x = 0, y = 0, rowH = 0, i, cp, g, key;
