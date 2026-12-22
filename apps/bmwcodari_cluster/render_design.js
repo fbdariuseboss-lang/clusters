@@ -579,6 +579,16 @@ module.exports = function (CanvasMod) {
   /* BARA ORIZONTALA: o desenam cu algoritmul vertical intr-un canvas temporar ROTIT cu 90 de grade (latimea = inaltimea barii, inaltimea = latimea ei),
      apoi o punem la loc, rotita inapoi si (optional) INCLINATA cu "skew" (paralelogram, ca la barile de pe bordurile BMW). Marginile A/B = marginea de sus / de jos,
      scala = [valoare, pozitie X in 0..1]. Umbrele se rotesc odata cu bara. */
+  /* bara ORIZONTALA vazuta ca bara verticala: latimea devine inaltime, punctele si umbra se rotesc cu 90 de grade */
+  function mbarVert(e, cx, cy){
+    var e2={}, k; for(k in e) e2[k]=e[k];
+    e2.orient='v'; e2._vert=true; e2.width=e.height; e2.height=e.width; e2._cx=cx; e2._cy=cy;
+    var ea=(e.a&&e.a.length?e.a:[[0,0],[1,0]]), eb=(e.b&&e.b.length?e.b:[[0,1],[1,1]]);
+    e2.a=ea.map(function(p){ return [p[1],1-p[0]]; }); e2.b=eb.map(function(p){ return [p[1],1-p[0]]; });
+    e2.scale=(e.scale&&e.scale.length>1?e.scale:[[0,0],[100,1]]).map(function(s2){ return [s2[0],1-s2[1]]; });
+    e2.shadowX=num(e.shadowY,6); e2.shadowY=-num(e.shadowX,0); e2.tipShadowX=num(e.tipShadowY,3); e2.tipShadowY=-num(e.tipShadowX,0);
+    return e2;
+  }
   var _tmpH=null;
   function drawMbarH(cv,sig,e,op){
     var w=(e.width||100)*e._scale, h=(e.height||100)*e._scale, cx=e._cx, cy=e._cy, sk=num(e.skew,0);
@@ -589,12 +599,7 @@ module.exports = function (CanvasMod) {
     var T=_tmpH, TW=T.w, td=T.d;
     for(var zy=0;zy<th;zy++) td.fill(0, zy*TW*4, (zy*TW+tw)*4);
     var Cx=P+Math.ceil(h/2), Cy=P+Math.ceil(w/2), fy=cy-Math.floor(cy);
-    var e2={}, k; for(k in e) e2[k]=e[k];
-    e2.orient='v'; e2._vert=true; e2.width=e.height; e2.height=e.width; e2._scale=e._scale; e2._cx=Cx+fy; e2._cy=Cy;
-    var ea=(e.a&&e.a.length?e.a:[[0,0],[1,0]]), eb=(e.b&&e.b.length?e.b:[[0,1],[1,1]]);
-    e2.a=ea.map(function(p){ return [p[1],1-p[0]]; }); e2.b=eb.map(function(p){ return [p[1],1-p[0]]; });
-    e2.scale=(e.scale&&e.scale.length>1?e.scale:[[0,0],[100,1]]).map(function(s2){ return [s2[0],1-s2[1]]; });
-    e2.shadowX=num(e.shadowY,6); e2.shadowY=-num(e.shadowX,0); e2.tipShadowX=num(e.tipShadowY,3); e2.tipShadowY=-num(e.tipShadowX,0);
+    var e2=mbarVert(e, Cx+fy, Cy);
     T._cx0=0; T._cy0=0; T._cx1=tw; T._cy1=th;
     drawMbar(T, sig, e2, op);
     T._cx0=null; T._cy0=null; T._cx1=null; T._cy1=null;
@@ -1529,5 +1534,5 @@ module.exports = function (CanvasMod) {
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+    drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad, vert: mbarVert }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

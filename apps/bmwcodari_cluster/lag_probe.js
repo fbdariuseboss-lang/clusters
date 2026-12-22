@@ -79,11 +79,18 @@ module.exports=function(opts){
       L.sort(function(x,y){ return y.p-x.p; });
       var n=Object.keys(b).length;
       top=L.length ? L.slice(0,4).map(function(x){ return x.name+' '+x.p+'%'; }).join(', ')+(n<=3?' (vedem doar procesele noastre)':'') : 'nu avem voie sa vedem procesele';
-      topBusy=false; if(done) done();
+      topBusy=false; if(done) done(L.slice(0,8));
     }, opts.topMs!=null?opts.topMs:500);
     if(t.unref) t.unref();
   };
 
+  /* cat de ocupat e tot sistemul de la apelul anterior (%), si memoria noastra pe disc (MB) */
+  var lastStat=null;
+  P.load=function(){
+    var s=snap(), b=lastStat; lastStat=s;
+    var all=b && s.all!=null && b.all!=null ? s.all-b.all : 0;
+    return { sys: all>0 ? Math.round(100*(s.busy-b.busy)/all) : null, swap:s.swap };
+  };
   P.lines=function(){
     var k=Object.keys(count).sort(function(a,b){ return count[b]-count[a]; });
     var L=[ total ? 'VINOVAT ('+total+' sacadari): '+k.slice(0,3).map(function(x){ return x+' = '+count[x]; }).join(' ; ') : 'VINOVAT: inca nicio sacadare de la pornire' ];

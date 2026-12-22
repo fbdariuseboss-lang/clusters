@@ -152,6 +152,8 @@ var BAR_FS = [
   'uniform vec4 u_ts;',     // umbra liniei: opacitate, blur, x, y
   'uniform vec3 u_tsc;',    // culoarea umbrei liniei
   'uniform float u_to;',    // grosimea conturului liniei
+  'uniform vec4 u_h;',      // bara orizontala: activa, centru x, inclinare, centru y (px in strat)
+  'uniform float u_hf;',    // bara orizontala: centrul y rotunjit in jos
   'float seg(float y, vec2 p, vec2 q, float x) {',
   '    if (y < q.y) return q.x;',
   '    if (y < p.y && p.y > q.y) return mix(p.x, q.x, (p.y - y) / (p.y - q.y));',
@@ -168,6 +170,7 @@ var BAR_FS = [
   '}',
   'void main() {',
   '    vec2 p = v_uv * u_size;',
+  '    if (u_h.x > 0.5) p = vec2(p.y - u_hf, -((p.x - u_h.y) - u_h.z * (p.y - u_h.w)));',   // ecran -> bara verticala
   '    float top = u_ext.x, bot = u_ext.y, half_ = u_mark.x * 0.5;',
   '    float vc = clamp(min(p.y + 0.5, bot) - max(p.y - 0.5, max(u_tip, top)), 0.0, 1.0);',
   '    float lc = u_mark.x > 0.0 ? clamp(min(p.y + 0.5, u_tip + half_) - max(p.y - 0.5, u_tip - half_), 0.0, 1.0) : 0.0;',
@@ -208,8 +211,9 @@ var BAR_FS = [
 
 function barCandidate(n) {
   if (!n || n.type !== 'mbar' || n.visible === false || n.clip) return false;
-  if (n.attachTo || n.orient === 'h') return false;   // bara orizontala (rotita+inclinata) se deseneaza pe CPU
-  if (!n.a || !n.b || n.a.length < 2 || n.b.length < 2 || n.a.length > 6 || n.b.length > 6) return false;
+  if (n.attachTo) return false;
+  if (n.orient === 'h') { if ((n.a && n.a.length > 6) || (n.b && n.b.length > 6)) return false; }
+  else if (!n.a || !n.b || n.a.length < 2 || n.b.length < 2 || n.a.length > 6 || n.b.length > 6) return false;
   var i, b = n.bindings || [], c = n.conditions || [];
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
   for (i = 0; i < c.length; i++) if (!okKeys(c[i].then || {}, ['opacity', 'visible', 'color', 'color2', 'tipColor'])) return false;
@@ -240,7 +244,6 @@ function pixelsOnBar(R, bar, n) {
     if (k === 'src' || k === 'fillSrc') newSrc = true;
   }
   var e = R.effective({}, bar), geo = R.mbar.geom(e), st = R.mbar.style(e), mp = R.mbar.pad(st);
-  if (geo.horiz) return null;
   var pad = Math.ceil((st.tow || 0) + 2);   // doar conturul; umbra moale de dedesubt nu conteaza
   var w = n.width || 0, h = n.height || 0, x0 = (n.cx || 0) - w / 2, y0 = (n.cy || 0) - h / 2;
   var imgs = null;
@@ -252,9 +255,11 @@ function pixelsOnBar(R, bar, n) {
   /* randurile barei; marginea de sus / jos a unui text e goala (10%), altfel o eticheta lipita de capatul barei o tinea pe CPU */
   var trim = n.type === 'text' ? h * 0.1 : 0;
   var yTop = Math.max(Math.floor(geo.top), Math.ceil(y0 + trim)), yBot = Math.min(Math.ceil(geo.bot), Math.floor(y0 + h - trim));
+  var sk = geo.horiz ? (+e.skew || 0) : 0;   // bara orizontala: conturul e un paralelogram inclinat
+  if (geo.horiz) { yTop = Math.max(Math.floor(e._cy - geo.h / 2), Math.ceil(y0 + trim)); yBot = Math.min(Math.ceil(e._cy + geo.h / 2), Math.floor(y0 + h - trim)); }
   for (var y = yTop; y <= yBot; y++) {
     var yy = Math.max(geo.top, Math.min(geo.bot, y));
-    var xa = R.mbar.edgeX(geo.a, yy), xb = R.mbar.edgeX(geo.b, yy);
+    var xa = geo.horiz ? geo.x0 + sk * (y - e._cy) : R.mbar.edgeX(geo.a, yy), xb = geo.horiz ? geo.x0 + geo.w + sk * (y - e._cy) : R.mbar.edgeX(geo.b, yy);
     var lo = Math.max(Math.floor(Math.min(xa, xb) - pad), Math.floor(x0)), hi = Math.min(Math.ceil(Math.max(xa, xb) + pad), Math.ceil(x0 + w));
     if (hi < lo) continue;
     if (!imgs) return true;                              // chiar peste conturul barei
@@ -426,6 +431,11 @@ function createGpu(R, design, opts) {
     if (leaves[i].fillSrc) uses[leaves[i].fillSrc] = (uses[leaves[i].fillSrc] || 0) + 1;
   }
   var notif = R.notifLeaves ? R.notifLeaves(design) : [];     // notificarea de widget ramane pe CPU
+  /* straturile din ALT widget nu sunt niciodata pe ecran odata cu piesa, deci nu o pot acoperi */
+  var wLeaf = [], wOf = [];
+  (function f(nodes, w) { (nodes || []).forEach(function (n) { if (n.kind === 'group') f(n.children, w || (n.widget ? n : null)); else if (w) { wLeaf.push(n); wOf.push(w); } }); })(design.root, null);
+  var widgetOf = function (n) { var k = wLeaf.indexOf(n); return k < 0 ? null : wOf[k]; };
+  var above = function (bar, from) { var w = widgetOf(bar); return leaves.slice(from).filter(function (n) { var o = widgetOf(n); return notif.indexOf(n) < 0 && !(w && o && o !== w); }); };
   var idx = 0, textCl = (opts.text && opts.fonts && opts.getClient) ? opts.getClient(1) : null;
   /* locurile de text de pe placa video sunt putine: intai textele care se schimba des in mers (viteza, turatie...),
      apoi restul in ordinea straturilor. Altfel viteza ramanea pe procesor din cauza textelor care stau pe loc. */
@@ -438,7 +448,7 @@ function createGpu(R, design, opts) {
     if (u.some(function (n) { return notif.indexOf(n) >= 0; })) { idx += u.length; continue; }
     if (u.length === 1 && textPick.indexOf(u[0]) >= 0 && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); }
     else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
-    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1).filter(function (n) { return notif.indexOf(n) < 0; }), design.cutouts, R)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
+    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], above(u[0], idx + 1), design.cutouts, R)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length >= 2 && !R.unitDynamic([u[0]]) && u.slice(1).every(function (n) { return candidate(n) || (R.attachPath && followCandidate(n) && R.attachPath(n)); })) {
       for (j = 1; j < u.length; j++) pieces.push({ leaf: u[j], base: u[0], index: idx + j, follow: followCandidate(u[j]) });
     }
@@ -446,7 +456,10 @@ function createGpu(R, design, opts) {
   }
   var hasPop = notif.length > 0;
   if (!pieces.length && !hasPop) return null;
-  var imgN = 0; pieces = pieces.filter(function (p) { return p.text || ++imgN <= MAX_PIECES; });
+  /* cel mult MAX_PIECES straturi de imagine: barele orizontale iau doar locurile ramase */
+  var isH = function (p) { return p.bar && p.leaf.orient === 'h'; };
+  var keep = pieces.filter(function (p) { return !p.text && !isH(p); }).concat(pieces.filter(isH)).slice(0, MAX_PIECES);
+  pieces = pieces.filter(function (p) { return p.text || keep.indexOf(p) >= 0; });
   for (i = 0; i < pieces.length; i++) pieces[i].name = String(pieces[i].leaf.name || ('piesa' + i)).slice(0, 24);
 
   var G = {
@@ -462,8 +475,23 @@ function createGpu(R, design, opts) {
   G.stateOf = function (p) { return G.states[(p.ci || 0) + ':' + p.ref] || ''; };
 
   /* ---- 1) sursa fiecarei piese + dreptunghiul in care se poate misca (un pas = o piesa) ---- */
+  /* orizontala: stratul e dreptunghiul de pe ecran, iar forma se calculeaza in coordonatele barei verticale rotite */
+  function prepBarH(p) {
+    var e = R.effective({}, p.leaf), w = (e.width || 100) * e._scale, h = (e.height || 100) * e._scale, cx = e._cx, cy = e._cy, sk = +e.skew || 0;
+    var st = R.mbar.style(e), pd = R.mbar.pad(st), P = Math.ceil(Math.max(pd.x, pd.y) + st.glow + st.ts + 6);
+    var ext = Math.ceil(w / 2 + P + Math.abs(sk) * (h / 2 + P)) + 2;
+    var x0 = Math.max(0, Math.floor(cx - ext)), x1 = Math.min(W, Math.ceil(cx + ext));
+    var y0 = Math.max(0, Math.floor(cy - h / 2 - P)), y1 = Math.min(design._stripTop != null ? design._stripTop : H, Math.ceil(cy + h / 2 + P) + 1);
+    if (x1 <= x0 || y1 <= y0) { p.dead = true; return; }
+    p.quad = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    var v = R.mbar.vert(e, cy - Math.floor(cy), 0);
+    p.geom = R.mbar.geom(v); p.mask = null;
+    p.hz = { cx: cx, u: [1, cx - x0, sk, cy - y0], f: Math.floor(cy) - y0 };
+  }
   function prepBar(p) {
+    if (p.leaf.orient === 'h') return prepBarH(p);
     var e = R.effective({}, p.leaf), g = R.mbar.geom(e), st = R.mbar.style(e);
+    p.hz = null;
     var xs = g.a.concat(g.b).map(function (q) { return q[0]; }), pad = st.ts + 2, pd = R.mbar.pad(st);
     var x0 = Math.max(0, Math.floor(Math.min.apply(null, xs) - pd.x - 2)), x1 = Math.min(W, Math.ceil(Math.max.apply(null, xs) + pd.x + 2));
     var y0 = Math.max(0, Math.floor(g.top - pad - pd.y)), y1 = Math.min(design._stripTop != null ? design._stripTop : H, Math.ceil(g.bot + pad + 8 + pd.y));
@@ -486,11 +514,14 @@ function createGpu(R, design, opts) {
     return 3;
   }
   function sendBar(p, i) {
-    var q = p.quad, g = p.geom, e = R.effective(getSig(), p.leaf), st = R.mbar.style(e);
+    var q = p.quad, g = p.geom, e = R.effective(getSig(), p.leaf), st = R.mbar.style(p.hz ? R.mbar.vert(e, 0, 0) : e);
+    var org = p.hz ? { x: 0, y: 0 } : q;   // orizontala: punctele sunt deja in coordonatele barei
     var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: BAR_FS });
     p.ref = ref; p.srcRef = 0; p.maskRef = 0;
     if (!ref) return false;
-    var a = packEdge(g.a, q), b = packEdge(g.b, q);
+    var a = packEdge(g.a, org), b = packEdge(g.b, org);
+    cr.uniform(ref, 'u_h', p.hz ? p.hz.u : [0, 0, 0, 0]);
+    cr.uniform(ref, 'u_hf', [p.hz ? p.hz.f : 0]);
     ['01', '23', '45'].forEach(function (n, k) { cr.uniform(ref, 'u_a' + n, a[k]); cr.uniform(ref, 'u_b' + n, b[k]); });
     cr.uniform(ref, 'u_size', [q.w, q.h]);
     cr.uniform(ref, 'u_mark', [st.ts, st.te]);
@@ -501,7 +532,7 @@ function createGpu(R, design, opts) {
     cr.uniform(ref, 'u_to', st.tow);
     cr.uniform(ref, 'u_ts', [st.tsa, st.tsb, st.tsx, st.tsy]);
     cr.uniform(ref, 'u_tsc', [st.tsc[0] / 255, st.tsc[1] / 255, st.tsc[2] / 255]);
-    cr.uniform(ref, 'u_ext', [g.top - q.y, g.bot - q.y]);
+    cr.uniform(ref, 'u_ext', [g.top - org.y, g.bot - org.y]);
     p.colKey = null; barColors(p, e);
     p.info = p.name + ' ' + q.w + 'x' + q.h + ' bara(fara imagini)';
     return true;
@@ -869,7 +900,7 @@ function createGpu(R, design, opts) {
         if (pop.on) { var k0 = underPop(p); if (k0 < 1) e._op = e._op * k0; } else if (p.leaf._gh) e.visible = false;
         if (sig.widget_hold && p.leaf._wd) e.visible = false;   // widgetul nou: textele apar odata cu imaginile lui
         if (p.text) { tickText(p, e, sig); continue; }
-        var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
+        var ang = p.bar ? (p.hz ? p.hz.cx - R.mbar.tip(sig, e) : R.mbar.tip(sig, e) - p.quad.y) : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
            sa nu mearga in trepte (tau mic) si nici sa ramana in urma (tau mare) */
         if (p.tgt !== ang) { if (p.tgtAt) p.int = p.int * 0.7 + Math.min(300, now - p.tgtAt) * 0.3; p.tgt = ang; p.tgtAt = now; }

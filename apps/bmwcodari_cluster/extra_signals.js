@@ -89,6 +89,13 @@ module.exports=function(deps){
   }
 
   /* ---- ulei cutie: intai din semnale (raw - 48); daca nu se schimba niciodata, prin diagnoza 0x22 ---- */
+  /* frana de mana: inca nu stim ce valori trimite masina (nici pentru autohold) -> le notam brut in loguri */
+  var hb={ raw:'nu a venit', seen:[] };
+  function onHandBrake(v){
+    hb.raw=short(v);
+    var t=new Date().toISOString().slice(11,19), last=hb.seen[hb.seen.length-1];
+    if(!last || last.v!==hb.raw){ hb.seen.push({ t:t, v:hb.raw }); if(hb.seen.length>6) hb.seen.shift(); }
+  }
   function onBds(v){
     var raw=find(v,'valueTemperatureTransmissionOil');
     if(!num(raw) || raw===255) return;
@@ -135,6 +142,7 @@ module.exports=function(deps){
     cons:   function(){ deps.watch('de.bmw.infotainment.resetlogic.ResetLogic2', { bcDataAll:onCons }, 10000); },
     gb:     function(){ gb.since=Date.now(); deps.watch('de.bmw.infrastructure.analytics.BasicDataSet', { basicDataSet:onBds }, 5000); var t=setInterval(gbTick, 10000); if(t.unref) t.unref(); },
     sli:    function(){ deps.watch('de.bmw.dass.TrafficSignRecognition', { TrafficSignRecognition:onSli }, 1000); },
+    hb:     function(){ deps.watch('de.bmw.infotainment.vehicle.CDS', { statusHandBrake:onHandBrake }, 1000); },
     erange: function(){ deps.watch('de.bmw.infotainment.KombiIF', { displayRangeElectricVehicle:onRange }, 10000); }
   };
   function start(g){ if(on[g]) return; on[g]=true; try { GROUPS[g](); } catch(e){ deps.note('semnal '+g+': '+(e&&e.message||e)); } }
@@ -144,6 +152,7 @@ module.exports=function(deps){
   var USES={ acc:/%acc|"signal":"acc/, cons:/%consum|consum|%electric_consum|%viteza_med%|%unit_consumption%/, gb:/temp_cutie|%gearbox_temp%/, erange:/km_electric|%electric_range%/, sli:/%speed_limit%|limita_viteza|depasire_limita/, media:/%song%|%melodie%|%artist%|%album%|%media_|"signal":"media_|"mediaCover":true/ };
   X.need=function(design, widgets){
     if(widgets) start('bc');
+    if(design) start('hb');
     if(!design) return;
     var s; try { s=JSON.stringify(design.root||[], function(k,v){ return (typeof v==='string' && v.length>300) ? undefined : v; }); } catch(e){ return; }
     for(var g in USES) if(USES[g].test(s)) start(g);
@@ -170,6 +179,8 @@ module.exports=function(deps){
     var s=X.sport();
     return [
       'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
+      'NOU FRANA acum: '+hb.raw,
+      'NOU FRANA schimbari: '+(hb.seen.map(function(x){ return x.t+' '+x.v; }).join(' | ')||'niciuna'),
       'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
       'NOU PUTERE sport: '+(s?Math.round(s.kw*1.35962)+'CP '+Math.round(s.nm)+'Nm':'-')+' | cadran '+sp.pKw+'/'+sp.tNm+' % '+sp.pPct+'/'+sp.tPct,
       'NOU PUTERE brut: '+sp.raw+' | scala '+sp.rawS,

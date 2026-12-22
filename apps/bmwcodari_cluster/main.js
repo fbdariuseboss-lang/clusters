@@ -103,6 +103,7 @@ var data; try { data = require('./designs.json'); } catch(e){ data = { designs:[
 var FontsMod = null; try { FontsMod = require('./kit/fonts'); } catch(e){ DBG('kit/fonts: '+(e&&e.message||e)); }
 var GpuLayers = null; try { GpuLayers = require('./gpu_layers.js'); } catch(e){ DBG('gpu_layers lipseste: '+(e&&e.message||e)); }
 var Flight = null; try { Flight = require('./flight.js'); Flight.hook(); } catch(e){ DBG('flight: '+(e&&e.message||e)); }
+var Trip = null; try { Trip = require('./trip.js'); } catch(e){ DBG('trip: '+(e&&e.message||e)); }
 var LagProbe = null; try { LagProbe = require('./lag_probe.js'); } catch(e){ DBG('lag_probe: '+(e&&e.message||e)); }
 /* instantele cu care a fost construita aplicatia pe masina (scrise de kit/tools/build.py) si ce a scos instalatorul */
 function kitJson(n){ try { return JSON.parse(require('fs').readFileSync(require('path').join(__dirname,'kit',n),'utf8'))||{}; } catch(e){ return {}; } }
@@ -447,7 +448,7 @@ function startEngine(ctx){
     return { speed:ov('unit_speed',['kmh','mph'],ext.uSpeed), temp:ov('unit_temp',['c','f'],ext.uTemp), power:ov('unit_power',['hp','kw'],ext.uPower), dist:ov('unit_dist',['km','mi'],ext.uDist), press:ext.uPress||'bar' };
   }
   /* dupa schimbarea widgetului: cadrul nou a plecat cu `ms` de transfer in fata -> atunci apar textele si notificarea */
-  function widgetShown(ms){ engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+1800 : 0; }
+  function widgetShown(ms){ if(engine.trip && engine.widgetPending) engine.trip.widget(widgetName()||('widget '+(engine.widgetIdx||0)), Date.now()-engine.widgetPending+ms); engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+1800 : 0; }
   function widgetHold(){ if(engine.widgetPending && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
@@ -940,11 +941,12 @@ function startEngine(ctx){
     var d=null; try { d=car?car.data():null; } catch(e){}
     HIST.push({ t:now, rpm:d?d.rpm:null, spd:d?d.speed:null, fr:dl('fr'), kb:Math.round(dl('by')/1024), rms:dl('rf')?Math.round(dl('rs')/dl('rf')):0, lag:HS.lagMax, cpu:(p.at&&cur.at>p.at&&cur.cp>=p.cp)?Math.round((cur.cp-p.cp)/1000/(cur.at-p.at)*100):0, tk:dl('tn')?Math.round(dl('tu')/dl('tn')):0, tn:dl('tn'), pz:dl('pz'), bl:dl('bl'), gm:dl('gm') });
     if(HIST.length>45) HIST.shift();
+    try { tripTick(HIST[HIST.length-1], d); } catch(e){ DBG('drum: '+(e&&e.message||e)); }
     try { var mu=process.memoryUsage(), hh=HIST[HIST.length-1]||{};
       /* fara curatare fortata in mers: pe masina dura 0,2-1,3 s si era cauza principala a sacadelor. Doar cu masina oprita,
          daca memoria a crescut mult (cel mult o data la 2 minute), sau daca trece de 320 MB. */
       var rssMb=mu.rss/1048576, sta=!d || !(d.speed>1);
-      if(GC && engine.curDesign && ((sta && now-gcAt>120000 && rssMb>gcRss+40) || (rssMb>320 && now-gcAt>60000))){ var g0=Date.now(); GC(); gcAt=now; if(probe) probe.op('curatare fortata', Date.now()-g0); mu=process.memoryUsage(); gcRss=mu.rss/1048576; }
+      if(GC && engine.curDesign && ((sta && now-gcAt>120000 && rssMb>gcRss+40) || (rssMb>320 && now-gcAt>60000))){ var g0=Date.now(); GC(); gcAt=now; if(probe) probe.op('curatare fortata', Date.now()-g0); if(trip) trip.cleanup(Date.now()-g0); mu=process.memoryUsage(); gcRss=mu.rss/1048576; }
       else if(!gcRss) gcRss=rssMb;
       BB.push(new Date(now).toISOString().slice(11,19)+' rss='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+' ext='+Math.round((mu.external||0)/1048576)+'MB lag='+(hh.lag||0)+'ms cpu='+(hh.cpu||0)+'% bord='+(engine.curDesign?engine.curDesign.id:'OFF')+((engine.preparing&&engine.preparing())?' INCARCA':'')+(gpu?(gpu.live?' gpu=live '+gpu.shownCount()+'/'+gpu.pieces.length:' gpu=pregatire'):' gpu=nu')+' sigur='+safeLvl()+(GC?'':' FARA-GC')
         +(d?' rpm='+Math.round(d.rpm||0)+' v='+Math.round(d.speed||0):'')+' mod='+driveIdxNow()
@@ -987,6 +989,29 @@ function startEngine(ctx){
   try { LAGEV=(JSON.parse(fs.readFileSync(LAGF,'utf8'))||[]).slice(-14); LAGEV.forEach(function(x){ x.old=true; }); } catch(e){}
   engine.lagVer=0;
   var probe=LagProbe ? LagProbe({ cgroup:function(){ return Flight?Flight.memInfo():{}; } }) : null;
+  /* RAPORT DE DRUM (trip.js): aduna cat conduci; pozele se fac la final */
+  var trip = Trip ? Trip((ctx.dataDir||'.')+'/trip.json') : null, stallWait=null, drawPrev={}, failPrev=null;
+  engine.trip=trip;
+  function onTop(L){ if(trip && L && L.length) trip.processes(L); engine.lagVer++; }
+  function stallFlush(){
+    var e=stallWait; stallWait=null; if(!e || !trip) return;
+    trip.stall({ ms:e.ms, cause:e.why||e.what, speed:e.v, where:e.bord });
+  }
+  function tripTick(h, d){
+    if(!trip) return;
+    if(stallWait && Date.now()-stallWait.at>=1000) stallFlush();
+    var draw={}, hot=incrState.hot||{}, k;
+    for(k in hot) draw[k]=hot[k]>=(drawPrev[k]||0) ? hot[k]-(drawPrev[k]||0) : hot[k];
+    drawPrev={}; for(k in hot) drawPrev[k]=hot[k];
+    var mi=Flight?Flight.memInfo():{}, load=probe?probe.load():{}, mu=process.memoryUsage(), fails=0;
+    if(mi.fail!=null){ if(failPrev!=null && mi.fail>=failPrev) fails=mi.fail-failPrev; failPrev=mi.fail; }
+    var fps=null; try { fps=ctx.settings.get('fps'); } catch(e){}
+    if(!engine.curDesign) return;                        // fara bord ales nu are ce masura
+    trip.sample({ speed:d?d.speed||0:0, cpu:h.cpu, lag:h.lag, kb:h.kb, frames:h.fr, renderMs:h.rms, paced:h.pz, blocked:h.bl, uni:h.gm, draw:draw,
+      rss:mu.rss/1048576, heap:mu.heapUsed/1048576, sys:load.sys, swap:load.swap||0, free:mi.free, cgUsed:mi.used||0, cgLimit:mi.limit||0, fails:fails, fps:fps,
+      pieces:gpu&&gpu.live ? gpu.pieces.length+': '+gpu.pieces.map(function(p){ return p.name; }).join(', ') : '' });
+    if(probe) probe.topSample(onTop);
+  }
   function lagEvent(what, ms){
     var now=Date.now(), last=LAGEV[LAGEV.length-1];
     if(last && !last.old && now-last.at<1000){ if(ms>last.ms){ last.ms=ms; last.what=what; if(probe){ var w2=probe.explain(ms); last.why=w2.tip; last.det=w2.det; } engine.lagVer++; } return; }
@@ -994,7 +1019,8 @@ function startEngine(ctx){
     var h=HIST[HIST.length-1]||{};
     LAGEV.push({ at:now, t:new Date(now).toISOString().slice(11,19), ms:ms, what:what, rpm:d?Math.round(d.rpm||0):0, v:d?Math.round(d.speed||0):0,
       bord:engine.curDesign?String(engine.curDesign.name||engine.curDesign.id).slice(0,22):'OFF', varsta:engine.curDesign?Math.round((now-selAt)/1000):0, mb:Math.round(process.memoryUsage().rss/1048576), cpu:h.cpu||0 });
-    if(probe){ var w=probe.explain(ms), ev=LAGEV[LAGEV.length-1]; ev.why=w.tip; ev.det=w.det; probe.topSample(function(){ engine.lagVer++; }); }
+    if(probe){ var w=probe.explain(ms), ev=LAGEV[LAGEV.length-1]; ev.why=w.tip; ev.det=w.det; probe.topSample(onTop); }
+    stallFlush(); stallWait=LAGEV[LAGEV.length-1];
     if(LAGEV.length>14) LAGEV.shift(); engine.lagVer++;
     if(now-lagSavedAt>5000){ lagSavedAt=now; try { fs.writeFileSync(LAGF, JSON.stringify(LAGEV)); } catch(e){} }
   }
@@ -1596,6 +1622,7 @@ function drawLogs(c, engine){
     x+=w+gap;
   }
   var isData=mode==='data'||mode==='report';
+  btn('DRUM', 150, mode==='drum', 'logs:drum', function(){ engine.logMode='drum'; engine.logPage=0; });
   btn('LIVE', 150, mode==='live', 'logs:live', function(){ engine.logMode='live'; engine.liveFrozen=false; });
   btn('LAG', 150, mode==='lag', 'logs:lag', function(){ engine.logMode='lag'; engine.logPage=0; });
   btn('CRASH', 150, mode==='crash', 'logs:crash', function(){ engine.logMode='crash'; engine.logPage=0; });
@@ -1608,7 +1635,10 @@ function drawLogs(c, engine){
   }
   // paginare: 15 randuri pe pagina, text mare ca sa se citeasca din poza
   var PER=15, lines=[], src=[];
-  if(mode==='lag') src=engine.lagLines();
+  if(mode==='drum'){
+    src=engine.trip ? engine.trip.lines().map(function(x){ return x.slice(0,118); }) : ['raportul de drum nu e disponibil'];
+    btn('DRUM NOU', 220, false, 'logs:dnew', function(){ if(engine.trip) engine.trip.reset(); engine.logPage=0; });
+  } else if(mode==='lag') src=engine.lagLines();
   else if(mode==='data') src=engine.dataLines();
   else if(mode==='live'){
     if(!engine.liveFrozen || !engine.liveCache) engine.liveCache=engine.liveLines();
@@ -1625,7 +1655,7 @@ function drawLogs(c, engine){
     c.text((pg+1)+'/'+pages, x+4, by+32, 22, MUT, {font:'bold',literal:true});
   }
   var ry=by+bh+22;
-  var hint=mode==='live'?'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.':mode==='lag'?'Dupa un lag, fa o poza aici.':mode==='crash'?'Dupa o cadere, fa o poza aici.':mode==='data'?(engine.recording()?'Citesc... apasa functia in masina, apoi STOP CITIRE.':'START CITIRE, apasa functia in masina, STOP CITIRE, apoi fa poza si spune-mi ce ai apasat.'):'Fotografiaza paginile.';
+  var hint=mode==='drum'?'Conduci 10-15 minute, apoi faci poza la fiecare pagina (sageti). Raportul ramane salvat.':mode==='live'?'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.':mode==='lag'?'Dupa un lag, fa o poza aici.':mode==='crash'?'Dupa o cadere, fa o poza aici.':mode==='data'?(engine.recording()?'Citesc... apasa functia in masina, apoi STOP CITIRE.':'START CITIRE, apasa functia in masina, STOP CITIRE, apoi fa poza si spune-mi ce ai apasat.'):'Fotografiaza paginile.';
   c.text(st.status||hint, bx, ry, 18, MUT, {font:'label',literal:true});
   var yy=ry+10, lh=23, top=yy;
   c.fillRect(20, top, 1560, PER*lh+10, [12,12,14,255]); c.strokeRoundRect(20,top,1560,PER*lh+10,2,1,LINE);
@@ -1681,7 +1711,7 @@ mgu.run({
         if(engine.ui.tab==='boards' && !busy && engine.thumbStep) engine.thumbStep();   // o bucata de miniatura, nu in timp ce pregatim ceasul
         var now=Date.now(), L=engine.logState||{};
         var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length, engine.logPage||0, engine.logMode, engine.liveFrozen, engine.crashVer||0, engine.huSec, engine.huPage||0, engine.ui.tab==='hu'?engine.huState():0, engine.huSavedAt||0, engine.boardPage||0, engine.motor||'', engine.setPage||0, engine.setupRev||0, engine.setupDone?1:0, engine.lagVer||0, engine.recVer||0, JSON.stringify(engine.status()), engine.settingsObj?JSON.stringify(engine.settingsObj.values):0,
-          (engine.ui.tab==='logs' && ((engine.logMode==='live' && !engine.liveFrozen) || engine.logMode==='lag' || (engine.logMode==='data' && engine.recording()))) ? (now/1000)|0 : 0].join('|');   // LIVE: o data pe secunda
+          (engine.ui.tab==='logs' && ((engine.logMode==='live' && !engine.liveFrozen) || engine.logMode==='lag' || engine.logMode==='drum' || (engine.logMode==='data' && engine.recording()))) ? (now/1000)|0 : 0].join('|');   // LIVE: o data pe secunda
         var reopened=now-tickAt>1000; tickAt=now;
         if(key===drawnKey && !reopened && now-drawnAt<3000) return;
         drawnKey=key; drawnAt=now;
