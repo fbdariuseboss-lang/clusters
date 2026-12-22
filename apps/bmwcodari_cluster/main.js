@@ -104,6 +104,11 @@ var FontsMod = null; try { FontsMod = require('./kit/fonts'); } catch(e){ DBG('k
 var GpuLayers = null; try { GpuLayers = require('./gpu_layers.js'); } catch(e){ DBG('gpu_layers lipseste: '+(e&&e.message||e)); }
 var Flight = null; try { Flight = require('./flight.js'); Flight.hook(); } catch(e){ DBG('flight: '+(e&&e.message||e)); }
 var LagProbe = null; try { LagProbe = require('./lag_probe.js'); } catch(e){ DBG('lag_probe: '+(e&&e.message||e)); }
+/* instantele cu care a fost construita aplicatia pe masina (scrise de kit/tools/build.py) si ce a scos instalatorul */
+function kitJson(n){ try { return JSON.parse(require('fs').readFileSync(require('path').join(__dirname,'kit',n),'utf8'))||{}; } catch(e){ return {}; } }
+var INST=kitJson('instances.json'), MISSING=kitJson('missing-interfaces.json');
+function instFor(iface){ var x=INST[iface]; if(Array.isArray(x)) x=x[0]; return x && x!=='*' ? String(x) : (/HmiMediaState$/.test(iface) ? 'HMI_CID' : '1'); }
+function installLine(){ var k=Object.keys(MISSING); return 'NOU INSTALARE: ' + (k.length ? 'scoase de masina: '+k.map(function(s){ return s.replace(/de\.bmw\.[a-z.]*\./g,''); }).join(' | ') : 'nimic scos') + ' | media pe instanta ' + instFor('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState'); }
 var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
 DBG('module-uri cerute OK (borduri: ' + ((data.designs||[]).length) + ')');
 
@@ -349,10 +354,10 @@ function startEngine(ctx){
   function diagRead(spec){ return diagReader().then(function(rd){ return rd.read(spec); }); }
   var sigW=null;
   var X=require('./extra_signals.js')({
-    watch:function(iface, handlers, pollMs){ if(sigW && sigW.watch) sigW.watch(iface,'1',handlers,log, pollMs?{ pollMs:pollMs }:undefined); },
-    watchPrivate:function(iface, inst, handlers, pollMs){ if(ctx.signals && ctx.signals.watch) ctx.signals.watch(iface, inst, handlers, log, { pollMs:pollMs }); },   // fara inregistrare: titlurile nu ajung in loguri
+    watch:function(iface, handlers, pollMs){ if(sigW && sigW.watch) sigW.watch(iface,instFor(iface),handlers,log, pollMs?{ pollMs:pollMs }:undefined); },
+    watchPrivate:function(iface, inst, handlers, pollMs){ if(ctx.signals && ctx.signals.watch) ctx.signals.watch(iface, /HmiMediaState$/.test(iface)?instFor(iface):inst, handlers, log, { pollMs:pollMs }); },   // fara inregistrare: titlurile nu ajung in loguri
     R:R, diagRead:diagRead, note:function(t){ diagAdd(t); }, next:function(){ engine.nextWidget('BC'); },
-    carData:function(){ return car?car.data():null; }, units:function(){ return unitsNow(); }, isDiesel:function(){ return engine.motor==='diesel'; }
+    installLine:installLine, carData:function(){ return car?car.data():null; }, units:function(){ return unitsNow(); }, isDiesel:function(){ return engine.motor==='diesel'; }
   });
   var needFor=null;
   engine.batteryTick=function(force){
@@ -439,6 +444,9 @@ function startEngine(ctx){
     function ov(key, allowed, auto){ var v='auto'; try { v=(ctx.settings&&ctx.settings.get&&ctx.settings.get(key))||'auto'; } catch(e){} return allowed.indexOf(v)>=0 ? v : auto; }
     return { speed:ov('unit_speed',['kmh','mph'],ext.uSpeed), temp:ov('unit_temp',['c','f'],ext.uTemp), power:ov('unit_power',['hp','kw'],ext.uPower), dist:ov('unit_dist',['km','mi'],ext.uDist), press:ext.uPress||'bar' };
   }
+  /* dupa schimbarea widgetului: cadrul nou a plecat cu `ms` de transfer in fata -> atunci apar textele si notificarea */
+  function widgetShown(ms){ engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+1800 : 0; }
+  function widgetHold(){ if(engine.widgetPending && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
@@ -468,7 +476,7 @@ function startEngine(ctx){
       viteza: d.speed||0, viteza_lipsa: !d.demo && typeof d.speed!=='number', turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
-      widget: widgetState(), widget_notif: Date.now()<(engine.notifUntil||0) ? 1 : 0, widget_name: widgetName(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
+      widget: widgetState(), widget_notif: (Date.now()>=(engine.notifFrom||0) && Date.now()<(engine.notifUntil||0)) ? 1 : 0, widget_hold: widgetHold(), widget_name: widgetName(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
       putere: kw, putere_max: hpMax/1.35962, cuplu: torque, cuplu_max: nmMax,
       km: (ext.rangeKm!=null? ext.rangeKm : 0),
       procent_baterie: batteryNow()||0, baterie_lipsa: !d.demo && batteryNow()==null, km_lipsa: !d.demo && ext.rangeKm==null, kw_baterie: 0, consum: 0, consum_med: 0, consum_tip: 0,
@@ -567,7 +575,7 @@ function startEngine(ctx){
      Dupa fiecare cadru asteptam cat ar dura sa-l trimitem la ~55% din buget si cel putin cat a durat desenul
      (max ~50% din timp ocupat). Saltul peste randare e sigur: cadrul urmator compara cu ultimul DESENAT. */
   var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
-  function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(ms>100 && engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
+  function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
   var cr2=null, gpuTextOff='';
   /* a doua conexiune la cluster-render: 8 straturi in plus, pentru texte pe GPU (aceeasi idee ca hud.js "conn") */
   function getClient2(){
@@ -629,7 +637,7 @@ function startEngine(ctx){
       var t0=Date.now();
       if(!incrState._firstPush){
         if(cr.blocked){ PACE.blocked++; ST.skips++; return; }                 // socketul e plin -> nu adunam coada
-        if(t0<nextAllowed){ PACE.paced++; ST.skips++; return; }                // inca platim cadrul anterior
+        if(t0<nextAllowed && !engine.widgetPending){ PACE.paced++; ST.skips++; return; }   // inca platim cadrul anterior (schimbarea de widget nu asteapta)
       }
       // RANDARE INCREMENTALA: recompune DOAR regiunile straturilor schimbate. Pe borduri cu
       // imagini statice mari (fundaluri 1930x724) castigul e urias: nu le mai redesenam integral
@@ -665,6 +673,7 @@ function startEngine(ctx){
       var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
       var wait=Math.max(nbytes/rate, (tRender+tPush));
       nextAllowed=Date.now()+wait; PACE.waitMs+=wait;
+      if(engine.widgetPending) widgetShown(nbytes>100000 ? Math.min(3000, Math.round(nbytes/rate)+150) : 0);
       ST.frames++; ST.sumMs+=tRender; if(tRender>ST.maxMs) ST.maxMs=tRender;
       ST.pushMs+=tPush; if(tPush>ST.pushMax) ST.pushMax=tPush; ST.bytes+=nbytes;
     } catch(e){ engine.renderErr={ msg:String(e&&e.message||e), at:Date.now() }; DBG('render: '+engine.renderErr.msg); log.warn('render: '+engine.renderErr.msg); engine.resetFrame(); }
@@ -703,8 +712,7 @@ function startEngine(ctx){
     var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
     engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara
     engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
-    engine.notifUntil=engine.widgetIdx ? Date.now()+1800 : 0;      // notificarea de widget: 1,8 secunde
-    if(GC) setTimeout(function(){ try { GC(); } catch(e){} }, 300);
+    engine.notifUntil=0; engine.notifFrom=0; engine.widgetPending=Date.now();   // notificarea porneste abia dupa ce widgetul a plecat spre ecran
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
     /* harta Waze dintr-un widget: se gazduieste doar cat widgetul e vizibil. Reasertam si dupa 2s/6s daca harta nu a aparut. */
     try { rehostMap(); } catch(e){}
@@ -919,6 +927,7 @@ function startEngine(ctx){
     EV.slice(-3).forEach(function(x){ L.push('ev '+x); });
     return L;
   };
+  var gcAt=0, gcRss=0;
   function histTick(now){
     if(probe) probe.tick();
     var cu=null; try { cu=process.cpuUsage(); } catch(e){}
@@ -928,7 +937,11 @@ function startEngine(ctx){
     HIST.push({ t:now, rpm:d?d.rpm:null, spd:d?d.speed:null, fr:dl('fr'), kb:Math.round(dl('by')/1024), rms:dl('rf')?Math.round(dl('rs')/dl('rf')):0, lag:HS.lagMax, cpu:(p.at&&cur.at>p.at&&cur.cp>=p.cp)?Math.round((cur.cp-p.cp)/1000/(cur.at-p.at)*100):0, tk:dl('tn')?Math.round(dl('tu')/dl('tn')):0, tn:dl('tn'), pz:dl('pz'), bl:dl('bl'), gm:dl('gm') });
     if(HIST.length>45) HIST.shift();
     try { var mu=process.memoryUsage(), hh=HIST[HIST.length-1]||{};
-      if(GC && engine.curDesign){ var g0=Date.now(); GC(); if(probe) probe.op('curatare fortata', Date.now()-g0); mu=process.memoryUsage(); }
+      /* fara curatare fortata in mers: pe masina dura 0,2-1,3 s si era cauza principala a sacadelor. Doar cu masina oprita,
+         daca memoria a crescut mult (cel mult o data la 2 minute), sau daca trece de 320 MB. */
+      var rssMb=mu.rss/1048576, sta=!d || !(d.speed>1);
+      if(GC && engine.curDesign && ((sta && now-gcAt>120000 && rssMb>gcRss+40) || (rssMb>320 && now-gcAt>60000))){ var g0=Date.now(); GC(); gcAt=now; if(probe) probe.op('curatare fortata', Date.now()-g0); mu=process.memoryUsage(); gcRss=mu.rss/1048576; }
+      else if(!gcRss) gcRss=rssMb;
       BB.push(new Date(now).toISOString().slice(11,19)+' rss='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+' ext='+Math.round((mu.external||0)/1048576)+'MB lag='+(hh.lag||0)+'ms cpu='+(hh.cpu||0)+'% bord='+(engine.curDesign?engine.curDesign.id:'OFF')+((engine.preparing&&engine.preparing())?' INCARCA':'')+(gpu?(gpu.live?' gpu=live '+gpu.shownCount()+'/'+gpu.pieces.length:' gpu=pregatire'):' gpu=nu')+' sigur='+safeLvl()+(GC?'':' FARA-GC')
         +(d?' rpm='+Math.round(d.rpm||0)+' v='+Math.round(d.speed||0):'')+' mod='+driveIdxNow()
         +(Flight?(function(){ var m=Flight.memInfo(); return (m.limit!=null?' cg='+m.used+'/'+m.limit:'')+(m.free!=null?' liber='+m.free:''); })():''));
@@ -982,12 +995,22 @@ function startEngine(ctx){
     if(now-lagSavedAt>5000){ lagSavedAt=now; try { fs.writeFileSync(LAGF, JSON.stringify(LAGEV)); } catch(e){} }
   }
   engine.lagEvent=lagEvent;
+  /* ce straturi deseneaza procesorul (cele de pe placa video nu apar aici) */
+  var hotAt=Date.now(), hotPrev='';
+  engine.hotLine=function(){
+    var h=incrState.hot||{}, sec=Math.max(1,(Date.now()-hotAt)/1000);
+    var k=Object.keys(h).sort(function(a,b){ return h[b]-h[a]; }).slice(0,5);
+    var txt=k.length ? k.map(function(n){ return n+' '+(h[n]/sec).toFixed(1)+'/s'; }).join(', ') : (hotPrev||'nimic');
+    if(sec>30){ incrState.hot={}; hotAt=Date.now(); hotPrev=txt; }
+    return 'procesorul deseneaza: '+txt+' | pe placa video: '+(gpu&&gpu.live?gpu.pieces.length+' piese':'nimic');
+  };
   engine.probeOp=function(n,ms){ if(probe) probe.op(n,ms); };
   engine.lagLines=function(){
     var L=['=== LAG: ultimele sacadari (ora UTC). Cea mai noua e sus.'];
     var last=HIST.slice(-30), mx=0; last.forEach(function(h){ if(h.lag>mx) mx=h.lag; }); var h=HIST[HIST.length-1]||{};
     L.push('acum: lag='+(h.lag||0)+'ms (max 30s '+mx+') cpu='+(h.cpu||0)+'% memorie='+Math.round(process.memoryUsage().rss/1048576)+'MB');
     if(probe) L=L.concat(probe.lines());
+    L.push(engine.hotLine());
     if(!LAGEV.length) L.push('niciun lag inregistrat pana acum');
     LAGEV.slice().reverse().forEach(function(x){
       var cine=x.why ? x.why+(/^operatie/.test(x.what)?' ['+x.what+']':'') : x.what;

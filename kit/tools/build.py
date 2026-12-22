@@ -373,8 +373,13 @@ def fit_to_unit(manifest, spec, catalog=None):
             asked = inst if isinstance(inst, list) else [inst]
             lost = [n for n in asked if '${' not in str(n) and not (isinstance(known_inst, dict) and known_inst.get(str(n)))]
             if lost:
-                gone += ['instance ' + str(n) for n in lost]
                 keep = [n for n in asked if n not in lost]
+                # an optional interface whose asked instances this unit names differently: take the unit's own name
+                if not keep and iface in reason and isinstance(known_inst, dict) and known_inst:
+                    name = sorted(known_inst, key=lambda n: str(known_inst[n]))[0]
+                    keep, lost = [name], []
+                    entry['instances'] = keep if isinstance(inst, list) else name
+                gone += ['instance ' + str(n) for n in lost]
                 if not keep:
                     del proxies[iface]
                     missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
@@ -595,6 +600,10 @@ def build(app_id, language='en'):
     if missing:
         # what fit_to_unit took out: the app logs it at each start (kit/runtime/mgu.js)
         json.dump(missing, open(os.path.join(src, 'javascript', 'kit', 'missing-interfaces.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
+    # the instance each signal interface was built with, for the app to subscribe to
+    json.dump({i: manifest['proxies'][i]['instances'] for i in spec.get('signals', {})
+               if isinstance(manifest['proxies'].get(i), dict) and manifest['proxies'][i].get('instances')},
+              open(os.path.join(src, 'javascript', 'kit', 'instances.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
     if language != 'ru':
         for name in ('ru.json', 'ru.tsv'):
             p = os.path.join(src, 'javascript', 'kit', 'locales', name)

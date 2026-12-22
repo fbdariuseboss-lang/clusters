@@ -99,7 +99,7 @@ function textCandidate(n) {
   return spec;
 }
 
-var TICK_MS = 22, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
+var TICK_MS = 40, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
   '#ifdef GL_FRAGMENT_PRECISION_HIGH',
@@ -426,11 +426,17 @@ function createGpu(R, design, opts) {
     if (leaves[i].fillSrc) uses[leaves[i].fillSrc] = (uses[leaves[i].fillSrc] || 0) + 1;
   }
   var notif = R.notifLeaves ? R.notifLeaves(design) : [];     // notificarea de widget ramane pe CPU
-  var idx = 0, nText = 0, textCl = (opts.text && opts.fonts && opts.getClient) ? opts.getClient(1) : null;
+  var idx = 0, textCl = (opts.text && opts.fonts && opts.getClient) ? opts.getClient(1) : null;
+  /* locurile de text de pe placa video sunt putine: intai textele care se schimba des in mers (viteza, turatie...),
+     apoi restul in ordinea straturilor. Altfel viteza ramanea pe procesor din cauza textelor care stau pe loc. */
+  var textRank = function (t) { return /%(speed|viteza|rpm|turatie)%/.test(t) ? 0 : /%(power|putere|torque|cuplu)%/.test(t) ? 1 : /%(gear|treapta)/.test(t) ? 2 : /%/.test(t) ? 3 : 4; };
+  var textPick = !textCl ? [] : units.filter(function (u) { return u.length === 1 && notif.indexOf(u[0]) < 0 && textCandidate(u[0]); })
+    .map(function (u, k) { return { n: u[0], r: textRank(String(u[0].text || '')), k: k }; })
+    .sort(function (a, b) { return (a.r - b.r) || (a.k - b.k); }).slice(0, MAX_TEXT).map(function (x) { return x.n; });
   for (i = 0; i < units.length; i++) {
     var u = units[i], tspec = null;
     if (u.some(function (n) { return notif.indexOf(n) >= 0; })) { idx += u.length; continue; }
-    if (u.length === 1 && textCl && nText < MAX_TEXT && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); nText++; }
+    if (u.length === 1 && textPick.indexOf(u[0]) >= 0 && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); }
     else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
     else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1).filter(function (n) { return notif.indexOf(n) < 0; }), design.cutouts, R)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length >= 2 && !R.unitDynamic([u[0]]) && u.slice(1).every(function (n) { return candidate(n) || (R.attachPath && followCandidate(n) && R.attachPath(n)); })) {
@@ -861,6 +867,7 @@ function createGpu(R, design, opts) {
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         var e = R.effective(sig, p.leaf);
         if (pop.on) { var k0 = underPop(p); if (k0 < 1) e._op = e._op * k0; } else if (p.leaf._gh) e.visible = false;
+        if (sig.widget_hold && p.leaf._wd) e.visible = false;   // widgetul nou: textele apar odata cu imaginile lui
         if (p.text) { tickText(p, e, sig); continue; }
         var ang = p.bar ? R.mbar.tip(sig, e) - p.quad.y : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca

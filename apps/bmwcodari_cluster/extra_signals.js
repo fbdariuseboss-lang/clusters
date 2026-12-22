@@ -55,7 +55,9 @@ module.exports=function(deps){
 
   /* ---- ACC / limitator: 0 oprit, 1 in asteptare, 2 activ ---- */
   function onAssist(v){
-    var sym=find(v,'ldmSym'); if(sym===undefined) return;
+    acc.n=(acc.n||0)+1;
+    var sym=find(v,'ldmSym');
+    if(sym===undefined){ acc.raw='a venit fara ldmSym: '+Object.keys((v&&v.functionalLibraryData)||v||{}).slice(0,12).join(','); return; }
     var col=find(v,'ldmSymColor'), set=find(v,'cruiseCtrlSpeedHUD'), bars=find(v,'accBarsHUD');
     acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC');
     var isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69);   // DCC / ACC / asistent de condus (fara limitator)
@@ -70,7 +72,7 @@ module.exports=function(deps){
   function en(x){ return num(x) ? x : RESET[String(x)]; }
   function val(x){ return num(x) && x>=0 && x<0xfffd ? x/10 : NaN; }
   function unitName(u){ if(u===1) return 'l/100km'; if(u===2||u===3) return 'mpg'; if(u===4) return 'km/l';
-    var s=String(u).toUpperCase(); return /MPG/.test(s)?'mpg':/KM.?L$|KM_PER_L/.test(s)?'km/l':/100/.test(s)?'l/100km':''; }
+    var s=String(u).toUpperCase(); if(s==='CONSUMPTION_KM') return 'l/100km'; if(s==='CONSUMPTION_UK'||s==='CONSUMPTION_US') return 'mpg'; return /MPG/.test(s)?'mpg':/KM.?L$|KM_PER_L/.test(s)?'km/l':/100/.test(s)?'l/100km':''; }
   function onCons(v){
     cons.raw=short(v);
     var list=find(v,'bcData')||find(v,'bcData3'); if(!list || !list.length) return;
@@ -129,7 +131,7 @@ module.exports=function(deps){
   var GROUPS={
     media:  function(){ MEDIA.start(); },
     bc:     function(){ deps.watch('de.bmw.body.Light', { IndicatorSteeringColumn:onStalk }); },
-    acc:    function(){ deps.watch('de.bmw.infotainment.displaydataserver.DisplayDataServer', { functionalLibraryData:onAssist }); },
+    acc:    function(){ deps.watch('de.bmw.infotainment.displaydataserver.DisplayDataServer', { functionalLibraryData:onAssist }, 1000); },   // o intrebam in fiecare secunda: nu anunta singura
     cons:   function(){ deps.watch('de.bmw.infotainment.resetlogic.ResetLogic2', { bcDataAll:onCons }, 10000); },
     gb:     function(){ gb.since=Date.now(); deps.watch('de.bmw.infrastructure.analytics.BasicDataSet', { basicDataSet:onBds }, 5000); var t=setInterval(gbTick, 10000); if(t.unref) t.unref(); },
     sli:    function(){ deps.watch('de.bmw.dass.TrafficSignRecognition', { TrafficSignRecognition:onSli }, 1000); },
@@ -168,13 +170,14 @@ module.exports=function(deps){
     var s=X.sport();
     return [
       'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
-      'NOU ACC: stare='+acc.state+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
+      'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
       'NOU PUTERE sport: '+(s?Math.round(s.kw*1.35962)+'CP '+Math.round(s.nm)+'Nm':'-')+' | cadran '+sp.pKw+'/'+sp.tNm+' % '+sp.pPct+'/'+sp.tPct,
       'NOU PUTERE brut: '+sp.raw+' | scala '+sp.rawS,
       'NOU ULEI CUTIE: '+f(gbTemp())+' C | semnal='+f(gb.basic===null?NaN:gb.basic)+(gb.basicOk?' (se schimba)':' (inca neschimbat)')+' diagnoza='+(gb.uds===null?gb.why:gb.uds),
       'NOU CONSUM: acum='+f(cons.cur)+' mediu='+f(cons.avg)+' '+cons.unit+' | electric '+f(cons.elCur)+'/'+f(cons.elAvg)+' | viteza medie '+f(cons.speed),
       'NOU CONSUM brut: '+cons.raw,
       'NOU LIMITA VITEZA: '+(sli.v?sli.v+' '+sli.unit:'-')+' | '+sli.raw,
+      deps.installLine ? deps.installLine() : '',
       MEDIA.line(),
       'NOU AUTONOMIE electrica: '+f(er.km)+' km | '+er.raw
     ];

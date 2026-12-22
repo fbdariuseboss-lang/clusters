@@ -11,7 +11,7 @@ module.exports=function(opts){
   var now=opts.now || Date.now;
   var cpu=opts.cpu || function(){ try { var c=process.cpuUsage(); return (c.user+c.system)/1000; } catch(e){ return 0; } };
   var cg=opts.cgroup || function(){ return {}; };          // { fail, free, used, limit }
-  var P={}, ring=[], ops=[], gcMs=0, count={}, total=0, top='', topAt=0, topBusy=false;
+  var P={}, ring=[], ops=[], acc={}, gcMs=0, count={}, total=0, top='', topAt=0, topBusy=false;
 
   try {   // curatarile de memorie facute de motorul JavaScript (Node 8.5+)
     var hooks=require('perf_hooks');
@@ -26,11 +26,12 @@ module.exports=function(opts){
     if(c){ var n=c[1].trim().split(/\s+/).map(Number), all=0, i; for(i=0;i<8 && i<n.length;i++) all+=n[i]; s.all=all; s.iow=n[4]||0; s.busy=all-(n[3]||0)-(n[4]||0); }
     var w=/VmSwap:\s+(\d+)/.exec(read('/proc/self/status')); if(w) s.swap=Math.round(Number(w[1])/1024);
     var m=cg(); if(m.fail!=null) s.fail=m.fail;
+    s.acc={}; for(var n in acc) s.acc[n]=acc[n];
     return s;
   }
   P.tick=function(){ ring.push(snap()); if(ring.length>6) ring.shift(); };
   /* o operatie a noastra pe care o cronometram (ex. curatarea fortata) */
-  P.op=function(name, ms){ ops.push({ t:now(), name:name, ms:ms }); if(ops.length>40) ops.shift(); };
+  P.op=function(name, ms){ acc[name]=(acc[name]||0)+ms; if(ms<=100 && name!=='curatare fortata') return; ops.push({ t:now(), name:name, ms:ms }); if(ops.length>40) ops.shift(); };
 
   function delta(a,b,k){ return a[k]==null || b[k]==null ? null : Math.max(0, b[k]-a[k]); }
   /* -> { tip, det } pentru un blocaj de `ms` care tocmai s-a terminat */
@@ -50,8 +51,11 @@ module.exports=function(opts){
     else if(runq==null && busy==null) tip='NECUNOSCUT (masina nu lasa citirea)';
     else tip='OPRITI DE SISTEM';
     count[tip]=(count[tip]||0)+1; total++;
+    var parts=[], ba=base.acc||{}; for(var on in cur.acc){ var dv=cur.acc[on]-(ba[on]||0); if(dv>=20) parts.push([on,dv]); }
+    parts.sort(function(a,b){ return b[1]-a[1]; });
+    var ale=parts.slice(0,3).map(function(x){ return x[0]+'='+Math.round(x[1]); }).join(' ');
     function v(x,u){ return x==null?'?':Math.round(x)+(u||''); }
-    return { tip:tip, det:'noi='+v(mine)+'ms asteptat='+v(runq)+'ms sistem='+v(busy,'%')+' disc='+v(iow,'%')+' pagini='+v(flt)+' curatare='+v(gc+forced)+'ms'+(fail?' refuzuri mem='+fail:'') };
+    return { tip:tip, det:'noi='+v(mine)+'ms asteptat='+v(runq)+'ms sistem='+v(busy,'%')+' disc='+v(iow,'%')+' pagini='+v(flt)+' curatare='+v(gc+forced)+'ms'+(fail?' refuzuri mem='+fail:'')+(ale?' | ale noastre(ms): '+ale:'') };
   };
 
   /* cine tine procesorul: doua citiri la 0,5 s distanta, doar dupa o sacada si cel mult o data la 15 s */
@@ -66,7 +70,7 @@ module.exports=function(opts){
     return o;
   }
   P.topSample=function(done){
-    if(topBusy || (topAt && now()-topAt<15000)) return;
+    if(topBusy || (topAt && now()-topAt<60000)) return;
     topBusy=true; topAt=now();
     var a=procs(), t0=now();
     var t=setTimeout(function(){
@@ -86,7 +90,7 @@ module.exports=function(opts){
     var m=cg(), s=ring[ring.length-1]||{};
     L.push('sistem: memorie libera='+(m.free!=null?m.free+'MB':'?')+' | limita aplicatii='+(m.used!=null?m.used+'/'+m.limit+'MB':'?')+' refuzuri='+(m.fail!=null?m.fail:'?')+' | a noastra in swap='+(s.swap!=null?s.swap+'MB':'?'));
     var f=ops.filter(function(o){ return o.name==='curatare fortata'; });
-    if(f.length) L.push('curatare fortata (la fiecare secunda): medie='+Math.round(f.reduce(function(a,o){ return a+o.ms; },0)/f.length)+'ms max='+Math.round(Math.max.apply(null,f.map(function(o){ return o.ms; })))+'ms');
+    if(f.length) L.push('curatare fortata: de '+f.length+' ori, medie='+Math.round(f.reduce(function(a,o){ return a+o.ms; },0)/f.length)+'ms max='+Math.round(Math.max.apply(null,f.map(function(o){ return o.ms; })))+'ms');
     if(top) L.push('procese dupa ultima sacada: '+top);
     return L;
   };
