@@ -165,7 +165,7 @@ module.exports = function (CanvasMod) {
       var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);
       if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
-    e._op=clamp01(op); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
+    e._op=clamp01(op)*(layer._sa==null?1:layer._sa); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
     if(e.attachTo && _bars[e.attachTo] && _bars[e.attachTo]!==layer){
       var be=effective(sig,_bars[e.attachTo]), bg=mbarGeom(be), ty=mbarTip(sig,be,bg), bst=mbarStyle(be);
       if(bg.horiz){ var sk2=num(be.skew,0), cyb=bg.y0+bg.h/2; e._cy=e.attachX?(cyb+num(e.attachDy,0)):((e.cy||0)+dy+num(e.attachDy,0)); e._cx=ty+num(e.attachDx,0)+sk2*(e._cy-cyb); return e; }
@@ -789,6 +789,34 @@ module.exports = function (CanvasMod) {
      Fara el: 0 = fara widget intra in ciclu. Returneaza indexul 1..n al widgetului implicit, sau 0 (fara implicit / id sters). */
   function widgetDefaultIndex(design){ var id=design&&design.widgetDefault; if(!id) return 0; var ws=widgetGroups(design); for(var i=0;i<ws.length;i++) if(ws[i].id===id) return i+1; return 0; }
   function widgetNextIdx(design, cur){ var n=widgetGroups(design).length; if(n<1) return 0; cur=cur|0; if(widgetDefaultIndex(design)) return (cur%n)+1; return (cur+1)%(n+1); }
+  /* ---- SHIFT LIGHTS: grupuri bifate "shiftlight" (n.shift, n.shiftOrd, n.shiftRole 'start'|'stop'). Start = primul, stop = ultimul,
+     restul se impart egal intre start si stop (sig.shift_start / sig.shift_stop, rpm). Sub start: nimic. Peste stop: clipesc toate. ---- */
+  function shiftGroups(design){ var gs=[]; (function f(nodes){ (nodes||[]).forEach(function(n){ if(n.kind==='group'){ if(n.shift) gs.push(n); f(n.children); } }); })(design.root||[]);
+    function rank(g){ return g.shiftRole==='start'?0 : g.shiftRole==='stop'?2 : 1; }
+    return gs.map(function(g,i){ return {g:g,i:i}; }).sort(function(a,b){ return (rank(a.g)-rank(b.g))||((a.g.shiftOrd||1e9)-(b.g.shiftOrd||1e9))||(a.i-b.i); }).map(function(x){ return x.g; }); }
+  function shiftRange(sig){ var a=+(sig&&sig.shift_start)||5000, b=+(sig&&sig.shift_stop)||6000; return { start:a, stop:Math.max(b,a+100) }; }
+  function shiftThreshold(sig,i,n){ var r=shiftRange(sig); return n>1 ? r.start+(r.stop-r.start)*i/(n-1) : r.start; }
+  function shiftAlphas(sig,n){
+    var r=shiftRange(sig), rpm=(sig&&+sig.turatie)||0, out=[], i;
+    var ramp=n>1 ? Math.min(100,(r.stop-r.start)/(n-1)/2) : 100;                  // aprindere lina chiar inainte de prag
+    for(i=0;i<n;i++){
+      var a=0;
+      if(sig&&sig.shift_all) a=1;                                                  // editor: toate vizibile
+      else if(rpm>r.stop+50) a=(sig&&sig.shift_blink)?0:1;                         // peste stop: clipesc toate
+      else if(rpm>=r.start){ var t=shiftThreshold(sig,i,n); a= rpm>=t ? 1 : Math.max(0,(rpm-(t-ramp))/(ramp||1)); }
+      out.push(Math.round(a*4)/4);                                                 // 4 trepte: mai putine redesenari pe CPU slab
+    }
+    return out;
+  }
+  function shiftKey(design,sig){ var n=shiftGroups(design).length; return n ? shiftAlphas(sig,n).join('/') : ''; }
+  function applyShift(design,sig){
+    var gs=shiftGroups(design);
+    walk(design.root||[], function(n){ if(n._sa!=null && n._sa!==1) wdef(n,'_sa',1); });
+    if(!gs.length) return 0;
+    var al=shiftAlphas(sig,gs.length);
+    gs.forEach(function(g,i){ var a=al[i]; wdef(g,'_wd',true); walk(g.children||[], function(n){ wdef(n,'_wd',true); if(a<=0) wdef(n,'_wh',true); else if(a<1) wdef(n,'_sa',a*(n._sa==null?1:n._sa)); }); });
+    return gs.length;
+  }
   function widgetInfo(design){ var ws=widgetGroups(design); return ws.map(function(g){ return g.name||g.id||'?'; }); }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
 
@@ -1082,7 +1110,7 @@ module.exports = function (CanvasMod) {
      primul cadru. Se apeleaza repetat pana returneaza true; intre apeluri bucla respira.
      Dupa ce e gata, renderIncremental merge normal (ieftin). Folosita doar cand st.staticCache. */
   function prepareIncremental(cv, design, sig, st, budgetMs){
-    applyWidgets(design, sig&&sig.widget);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -1190,7 +1218,7 @@ module.exports = function (CanvasMod) {
     return { x0:sp[0]-pd.x-2, y0:y0, x1:sp[1]+pd.x+2, y1:y1 };
   }
   function renderIncremental(cv, design, sig, st){
-    applyWidgets(design, sig&&sig.widget);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
     var bg=(design&&design.background)||'#000000';
     if(!design._annot){ annotate(design); design._annot=true; }
     var root=design.root||[];
@@ -1281,7 +1309,7 @@ module.exports = function (CanvasMod) {
   }
 
   function render(cv, design, sig, opts){
-    applyWidgets(design, sig&&sig.widget);
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);
     var bg=(design&&design.background)||'#000000';
     // adnoteaza o data pe design (idempotent)
     if(!design._annot){ annotate(design); design._annot=true; }
@@ -1380,7 +1408,7 @@ module.exports = function (CanvasMod) {
 
   /* dreptunghiul primului layer "map" vizibil (coord. panou) pt. gazduirea hartii */
   function mapRect(design, sig){
-    applyWidgets(design, sig&&sig.widget);      // harta dintr-un widget ascuns nu se gazduieste
+    applyWidgets(design, sig&&sig.widget); applyShift(design, sig);      // harta dintr-un widget ascuns nu se gazduieste
     var found=null;
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){
       if(found||n.type!=='map'||n.visible===false) return;
@@ -1397,6 +1425,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
