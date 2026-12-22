@@ -57,7 +57,8 @@ module.exports = function (CanvasMod) {
     '%unit_speed%':'%u_viteza%','%unit_temp%':'%u_temp%','%unit_power%':'%u_putere%','%unit_dist%':'%u_dist%',
     '%torque%':'%cuplu%','%torque_max%':'%cuplu_max%','%power_max%':'%putere_max%',
     '%max_power%':'%putere_max%','%max_torque%':'%cuplu_max%',
-    '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%','%vehicle_traction%':'%tractiune%','%traction%':'%tractiune%' };
+    '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%','%vehicle_traction%':'%tractiune%','%traction%':'%tractiune%',
+    '%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
     t=CANON[t]||t;
@@ -84,6 +85,15 @@ module.exports = function (CanvasMod) {
       case '%mod_condus%': return DRIVE_MODES[Math.round(sig.mod_condus||0)]||'';
       case '%nume_strada%': return sig.nume_strada||'';
       case '%tractiune%': return sig.vehicle_traction||'2';
+      case '%presiune_fl%': return fPress(sig.presiune_fl,u.press);
+      case '%temp_roata_fl%': return isFinite(sig.temp_roata_fl) ? String(Math.round(cTemp(sig.temp_roata_fl,u.temp))) : '--';
+      case '%presiune_fr%': return fPress(sig.presiune_fr,u.press);
+      case '%temp_roata_fr%': return isFinite(sig.temp_roata_fr) ? String(Math.round(cTemp(sig.temp_roata_fr,u.temp))) : '--';
+      case '%presiune_rl%': return fPress(sig.presiune_rl,u.press);
+      case '%temp_roata_rl%': return isFinite(sig.temp_roata_rl) ? String(Math.round(cTemp(sig.temp_roata_rl,u.temp))) : '--';
+      case '%presiune_rr%': return fPress(sig.presiune_rr,u.press);
+      case '%temp_roata_rr%': return isFinite(sig.temp_roata_rr) ? String(Math.round(cTemp(sig.temp_roata_rr,u.temp))) : '--';
+      case '%u_presiune%': return u.press==='psi'?'psi':u.press==='kpa'?'kPa':'bar';
       case '%ora%': { var o=sig.ora||{h:0,m:0}; return (''+o.h).replace(/^(\d)$/,'0$1')+':'+(''+o.m).replace(/^(\d)$/,'0$1'); }
       case '%u_viteza%': return uLbl('speed',u.speed);
       case '%u_temp%': return uLbl('temp',u.temp);
@@ -95,6 +105,7 @@ module.exports = function (CanvasMod) {
   var TOKENS = ['%speed%','%rpm%','%coolant_temp%','%outside_temp%','%outside_temp_unit%','%fuel%','%gear%','%gear_mode%','%gear_number%','%power%','%power_max%','%torque%','%torque_max%','%range%','%driving_mode%','%clock%','%unit_speed%','%unit_temp%','%unit_power%','%unit_dist%',
     '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%cuplu%','%cuplu_max%','%putere%','%putere_max%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%tractiune%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   TOKENS.push('%max_power%','%max_torque%','%battery_percent%','%battery_kw%','%consumption%','%consumption_type%','%consumption_avg%','%street_name%','%vehicle_traction%','%traction%');
+  TOKENS.push('%presiune_fl%','%presiune_fr%','%presiune_rl%','%presiune_rr%','%temp_roata_fl%','%temp_roata_fr%','%temp_roata_rl%','%temp_roata_rr%','%u_presiune%','%tyre_fl%','%tyre_fr%','%tyre_rl%','%tyre_rr%','%tyre_temp_fl%','%tyre_temp_fr%','%tyre_temp_rl%','%tyre_temp_rr%','%unit_pressure%');
   /* Semnal min/max la animatii: numar SAU placeholder in unitati de baza, ex. "%power_max%" (kW), "%torque_max%" (Nm), cu optional *0.8 sau /2 */
   var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km'};
   function bval(sig,v){
@@ -135,6 +146,7 @@ module.exports = function (CanvasMod) {
   }
   /* UNITATE MASURA pe text (n.unitSrc: c/f/kmh/mph/hp/kw/km/mi): numerele SCRISE in text sunt in unitatea aleasa si se schimba automat
      in unitatea bordului (din headunit). Ex: text "100" cu unitSrc=c, bord pe Fahrenheit -> "212". OFF (gol) = nu se schimba nimic. */
+  function fPress(v,u){ if(typeof v!=='number'||!isFinite(v)) return '--'; return u==='psi'?String(Math.round(v*14.5038)):u==='kpa'?String(Math.round(v*100)):v.toFixed(1); }
   var UKIND={c:'temp',f:'temp',kmh:'speed',mph:'speed',kw:'power',hp:'power',km:'dist',mi:'dist'}, UDEF={temp:'c',speed:'kmh',power:'hp',dist:'km'};
   function uToBase(u,v){ return u==='f'?(v-32)*5/9 : u==='mph'?v/0.621371 : u==='hp'?v/1.35962 : u==='mi'?v/0.621371 : v; }
   function uFromBase(u,v){ return u==='f'?v*9/5+32 : u==='mph'?v*0.621371 : u==='hp'?v*1.35962 : u==='mi'?v*0.621371 : v; }
@@ -767,7 +779,7 @@ module.exports = function (CanvasMod) {
   }
 
   /* ---- intra in conditii: adnoteaza _kind pt. conversie unitate prag ---- */
-  var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',consum:'cons',consum_med:'cons'};
+  var SIG_KIND={viteza:'speed',turatie:'rpm',temp_apa:'temp',temp_ext:'temp',combustibil:'pct',treapta:'gear',putere:'power',km:'dist',procent_baterie:'pct',kw_baterie:'powerkw',temp_roata_fl:'temp',temp_roata_fr:'temp',temp_roata_rl:'temp',temp_roata_rr:'temp',consum:'cons',consum_med:'cons'};
   var _bars=Object.create(null);   // id -> bara M (pentru "ataseaza la linia barei")
   function annotate(design){
     (design.designs||[design]).forEach(function(d){ walk(d.root||[], function(n){ if(n.type==='mbar'&&n.id) _bars[n.id]=n; }); });
@@ -796,26 +808,38 @@ module.exports = function (CanvasMod) {
     return gs.map(function(g,i){ return {g:g,i:i}; }).sort(function(a,b){ return (rank(a.g)-rank(b.g))||((a.g.shiftOrd||1e9)-(b.g.shiftOrd||1e9))||(a.i-b.i); }).map(function(x){ return x.g; }); }
   function shiftRange(sig){ var a=+(sig&&sig.shift_start)||5000, b=+(sig&&sig.shift_stop)||6000; return { start:a, stop:Math.max(b,a+100) }; }
   function shiftThreshold(sig,i,n){ var r=shiftRange(sig); return n>1 ? r.start+(r.stop-r.start)*i/(n-1) : r.start; }
-  function shiftAlphas(sig,n){
-    var r=shiftRange(sig), rpm=(sig&&+sig.turatie)||0, out=[], i;
+  /* TREPTELE: un grup cu shiftEach = fiecare strat din el e o treapta (in ordinea din grup); altfel grupul intreg e o treapta.
+     shiftMode 'swap' = in grupul acela se vede doar treapta curenta (cadre de animatie); altfel treptele se aduna. */
+  function shiftUnits(design){ var u=[]; shiftGroups(design).forEach(function(g){
+    if(g.shiftEach && g.children && g.children.length) g.children.forEach(function(c){ u.push({ node:c, g:g, swap:g.shiftMode==='swap' }); });
+    else u.push({ node:g, g:g, swap:false }); }); return u; }
+  function shiftAlphas(sig,units){
+    var n=units.length, r=shiftRange(sig), rpm=(sig&&+sig.turatie)||0, out=[], i;
     var ramp=n>1 ? Math.min(100,(r.stop-r.start)/(n-1)/2) : 100;                  // aprindere lina chiar inainte de prag
     for(i=0;i<n;i++){
       var a=0;
       if(sig&&sig.shift_all) a=1;                                                  // editor: toate vizibile
-      else if(rpm>r.stop+50) a=(sig&&sig.shift_blink)?0:1;                         // peste stop: clipesc toate
-      else if(rpm>=r.start){ var t=shiftThreshold(sig,i,n); a= rpm>=t ? 1 : Math.max(0,(rpm-(t-ramp))/(ramp||1)); }
+      else if(rpm>r.stop+50) a=(sig&&sig.shift_blink)?0:1;                         // peste stop: clipesc
+      else if(rpm>=r.start){ var t=shiftThreshold(sig,i,n); a= rpm>=t ? 1 : (units[i].swap ? 0 : Math.max(0,(rpm-(t-ramp))/(ramp||1))); }
       out.push(Math.round(a*4)/4);                                                 // 4 trepte: mai putine redesenari pe CPU slab
+    }
+    if(!(sig&&sig.shift_all)){                                                     // 'swap': ramane doar ultima treapta aprinsa din grup
+      var seen=[];
+      for(i=n-1;i>=0;i--) if(units[i].swap && out[i]>0){ if(seen.indexOf(units[i].g)>=0) out[i]=0; else seen.push(units[i].g); }
     }
     return out;
   }
-  function shiftKey(design,sig){ var n=shiftGroups(design).length; return n ? shiftAlphas(sig,n).join('/') : ''; }
+  function shiftKey(design,sig){ var u=shiftUnits(design); return u.length ? shiftAlphas(sig,u).join('/') : ''; }
   function applyShift(design,sig){
-    var gs=shiftGroups(design);
+    var u=shiftUnits(design);
     walk(design.root||[], function(n){ if(n._sa!=null && n._sa!==1) wdef(n,'_sa',1); });
-    if(!gs.length) return 0;
-    var al=shiftAlphas(sig,gs.length);
-    gs.forEach(function(g,i){ var a=al[i]; wdef(g,'_wd',true); walk(g.children||[], function(n){ wdef(n,'_wd',true); if(a<=0) wdef(n,'_wh',true); else if(a<1) wdef(n,'_sa',a*(n._sa==null?1:n._sa)); }); });
-    return gs.length;
+    if(!u.length) return 0;
+    var al=shiftAlphas(sig,u);
+    u.forEach(function(it,i){ var a=al[i];
+      wdef(it.g,'_wd',true);
+      walk([it.node], function(n){ wdef(n,'_wd',true); if(n.kind==='group') return; if(a<=0) wdef(n,'_wh',true); else if(a<1) wdef(n,'_sa',a); });
+    });
+    return u.length;
   }
   function widgetInfo(design){ var ws=widgetGroups(design); return ws.map(function(g){ return g.name||g.id||'?'; }); }
   function walk(nodes,fn){ (nodes||[]).forEach(function(n){ fn(n); if(n.kind==='group')walk(n.children,fn); }); }
@@ -1425,6 +1449,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };
