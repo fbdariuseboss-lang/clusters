@@ -15,7 +15,8 @@ module.exports=function(opts){
 
   try {   // curatarile de memorie facute de motorul JavaScript (Node 8.5+)
     var hooks=require('perf_hooks');
-    new hooks.PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ gcMs+=e.duration; }); }).observe({ entryTypes:['gc'] });
+    new hooks.PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ gcMs+=e.duration; });
+      if(hooks.performance.clearGC) hooks.performance.clearGC(); })   // Node 8 le pastreaza pe toate in memorie daca nu le stergem.observe({ entryTypes:['gc'] });
   } catch(e){}
 
   function snap(){
@@ -70,7 +71,7 @@ module.exports=function(opts){
     return o;
   }
   P.topSample=function(done){
-    if(topBusy || (topAt && now()-topAt<60000)) return;
+    if(topBusy || (topAt && now()-topAt<180000)) return;
     topBusy=true; topAt=now();
     var a=procs(), t0=now();
     var t=setTimeout(function(){
@@ -87,7 +88,7 @@ module.exports=function(opts){
   /* cat de ocupat e tot sistemul de la apelul anterior (%), si memoria noastra pe disc (MB) */
   var lastStat=null;
   P.load=function(){
-    var s=snap(), b=lastStat; lastStat=s;
+    var s=ring[ring.length-1]||snap(), b=lastStat; lastStat=s;   // citirea facuta deja in secunda asta
     var all=b && s.all!=null && b.all!=null ? s.all-b.all : 0;
     return { sys: all>0 ? Math.round(100*(s.busy-b.busy)/all) : null, swap:s.swap };
   };

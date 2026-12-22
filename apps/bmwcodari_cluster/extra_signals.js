@@ -141,8 +141,8 @@ module.exports=function(deps){
     acc:    function(){ deps.watch('de.bmw.infotainment.displaydataserver.DisplayDataServer', { functionalLibraryData:onAssist }, 1000); },   // o intrebam in fiecare secunda: nu anunta singura
     cons:   function(){ deps.watch('de.bmw.infotainment.resetlogic.ResetLogic2', { bcDataAll:onCons }, 10000); },
     gb:     function(){ gb.since=Date.now(); deps.watch('de.bmw.infrastructure.analytics.BasicDataSet', { basicDataSet:onBds }, 5000); var t=setInterval(gbTick, 10000); if(t.unref) t.unref(); },
-    sli:    function(){ deps.watch('de.bmw.dass.TrafficSignRecognition', { TrafficSignRecognition:onSli }, 1000); },
-    hb:     function(){ deps.watch('de.bmw.infotainment.vehicle.CDS', { statusHandBrake:onHandBrake }, 1000); },
+    sli:    function(){ deps.watch('de.bmw.dass.TrafficSignRecognition', { TrafficSignRecognition:onSli }, 2000); },
+    hb:     function(){ deps.watch('de.bmw.infotainment.vehicle.CDS', { statusHandBrake:onHandBrake }, 2000); },
     erange: function(){ deps.watch('de.bmw.infotainment.KombiIF', { displayRangeElectricVehicle:onRange }, 10000); }
   };
   function start(g){ if(on[g]) return; on[g]=true; try { GROUPS[g](); } catch(e){ deps.note('semnal '+g+': '+(e&&e.message||e)); } }

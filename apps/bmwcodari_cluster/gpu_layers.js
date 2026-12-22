@@ -86,20 +86,20 @@ function textSpec(tpl) {      // { chars, max } sau null
 function textCandidate(n) {
   if (n && n.attachTo) return null;
   if (!n || n.type !== 'text' || n.unitSrc || n.visible === false || n.clip || !/%[^%]+%/.test(n.text || '') || /\n/.test(n.text || '')) return null;
-  var b = n.bindings || [], i;
+  var b = n.bindings || [], i, bare = function (t) { return String(t || '').split('**').join(''); };
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return null;
-  var c = n.conditions || [], spec = textSpec(n.text), all = (n.text || '');
+  var c = n.conditions || [], spec = textSpec(bare(n.text)), all = (n.text || '');
   if (!spec) return null;
   for (i = 0; i < c.length; i++) {
     var th = c[i].then || {}; if (!okKeys(th, ['opacity', 'visible', 'color', 'text'])) return null;
-    if (th.text != null) { if (/\n/.test(th.text)) return null; var s2 = textSpec(th.text); if (!s2) return null; all += th.text; spec.max = Math.max(spec.max, s2.max); spec.chars += s2.chars; }
+    if (th.text != null) { if (/\n/.test(th.text)) return null; var s2 = textSpec(bare(th.text)); if (!s2) return null; all += th.text; spec.max = Math.max(spec.max, s2.max); spec.chars += s2.chars; }
   }
   var u = {}; spec.chars.split('').forEach(function (ch) { u[ch] = 1; }); spec.chars = Object.keys(u).join('');
   if (spec.max > NC || /[^\u0020-\u007e\u00b0]/.test(spec.chars)) return null;
   return spec;
 }
 
-var TICK_MS = 40, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
+var TICK_MS = 50, TAU_MS = 40, TAU_MAX = 110, SEND_DEG = 0.08;
 
 var FS = [
   '#ifdef GL_FRAGMENT_PRECISION_HIGH',
@@ -153,7 +153,10 @@ var BAR_FS = [
   'uniform vec3 u_tsc;',    // culoarea umbrei liniei
   'uniform float u_to;',    // grosimea conturului liniei
   'uniform vec4 u_h;',      // bara orizontala: activa, centru x, inclinare, centru y (px in strat)
-  'uniform float u_hf;',    // bara orizontala: centrul y rotunjit in jos
+  'uniform float u_hf;',
+  'uniform vec4 u_tr;',     // fundalul barei (partea goala): culoare, opacitate
+  'uniform vec3 u_shd;',    // umbra intr-o singura parte a liniei: directie, latime, opacitate
+  'uniform vec3 u_shdc;',    // bara orizontala: centrul y rotunjit in jos
   'float seg(float y, vec2 p, vec2 q, float x) {',
   '    if (y < q.y) return q.x;',
   '    if (y < p.y && p.y > q.y) return mix(p.x, q.x, (p.y - y) / (p.y - q.y));',
@@ -187,7 +190,10 @@ var BAR_FS = [
   '        vct = clamp((half_ + u_to - abs(yt - u_tip)) / u_ts.y + 0.5, 0.0, 1.0);',
   '        if (vct > 0.0) { float xa3 = edge(yt, u_a01, u_a23, u_a45), xb3 = edge(yt, u_b01, u_b23, u_b45); lo3 = min(xa3, xb3); hi3 = max(xa3, xb3); }',
   '    }',
-  '    if (vc <= 0.0 && lc <= 0.0 && vcs <= 0.0 && lco <= 0.0 && vct <= 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    float vt = u_tr.a > 0.0 ? clamp(min(p.y + 0.5, min(u_tip, bot)) - max(p.y - 0.5, top), 0.0, 1.0) : 0.0;',
+  '    float kk = 0.0;',
+  '    if (u_shd.x != 0.0 && p.y > top && p.y < bot) { float sd = u_shd.x > 0.0 ? p.y - (u_tip + half_) : (u_tip - half_) - p.y; if (sd >= 0.0 && sd < u_shd.y) kk = u_shd.z * (1.0 - sd / u_shd.y); }',
+  '    if (vc <= 0.0 && lc <= 0.0 && vcs <= 0.0 && lco <= 0.0 && vct <= 0.0 && vt <= 0.0 && kk <= 0.0) { gl_FragColor = vec4(0.0); return; }',
   '    float xa = edge(p.y, u_a01, u_a23, u_a45), xb = edge(p.y, u_b01, u_b23, u_b45);',
   '    float lo = min(xa, xb), hi = max(xa, xb);',
   '    float hc = clamp(min(p.x + 0.5, hi) - max(p.x - 0.5, lo), 0.0, 1.0);',
@@ -200,7 +206,9 @@ var BAR_FS = [
   '    float oa = lco > 0.0 ? clamp(min(p.x + 0.5, hi + u_mark.y + u_tipx.x + u_to) - max(p.x - 0.5, lo - u_mark.y + u_tipx.x - u_to), 0.0, 1.0) * lco : 0.0;',
   '    vec3 pc = vec3(0.0); float a = 0.0;',
   '    if (vcs > 0.0) { float xs = p.x - u_sh.z; float sa = u_sh.x * clamp((xs - lo2) / u_sh.y + 0.5, 0.0, 1.0) * clamp((hi2 - xs) / u_sh.y + 0.5, 0.0, 1.0) * vcs; pc = u_shc * sa; a = sa; }',
+  '    float ka = u_tr.a * hc * vt; pc = u_tr.rgb * ka + pc * (1.0 - ka); a = ka + a * (1.0 - ka);',
   '    pc = col * fa + pc * (1.0 - fa); a = fa + a * (1.0 - fa);',
+  '    float qa = kk * hc; pc = u_shdc * qa + pc * (1.0 - qa); a = qa + a * (1.0 - qa);',
   '    if (vct > 0.0) { float xt = p.x - u_ts.z; float ta = u_ts.x * clamp((xt - (lo3 - u_mark.y + u_tipx.x - u_to)) / u_ts.y + 0.5, 0.0, 1.0) * clamp(((hi3 + u_mark.y + u_tipx.x + u_to) - xt) / u_ts.y + 0.5, 0.0, 1.0) * vct; pc = u_tsc * ta + pc * (1.0 - ta); a = ta + a * (1.0 - ta); }',
   '    pc = u_tc * oa + pc * (1.0 - oa); a = oa + a * (1.0 - oa);',
   '    pc = u_ct * la + pc * (1.0 - la); a = la + a * (1.0 - la);',
@@ -529,7 +537,10 @@ function createGpu(R, design, opts) {
     cr.uniform(ref, 'u_sh', [st.sha, st.shb, st.shx, st.shy]);
     cr.uniform(ref, 'u_shc', [st.shc[0] / 255, st.shc[1] / 255, st.shc[2] / 255]);
     cr.uniform(ref, 'u_tc', [st.toc[0] / 255, st.toc[1] / 255, st.toc[2] / 255]);
-    cr.uniform(ref, 'u_to', st.tow);
+    cr.uniform(ref, 'u_to', [st.tow]);   // trebuie lista: un numar simplu e ignorat fara eroare -> linia ramanea fara contur
+    cr.uniform(ref, 'u_tr', [st.trc[0] / 255, st.trc[1] / 255, st.trc[2] / 255, st.tra]);
+    cr.uniform(ref, 'u_shd', [st.shd, st.shdw, st.shda]);
+    cr.uniform(ref, 'u_shdc', [st.shdc[0] / 255, st.shdc[1] / 255, st.shdc[2] / 255]);
     cr.uniform(ref, 'u_ts', [st.tsa, st.tsb, st.tsx, st.tsy]);
     cr.uniform(ref, 'u_tsc', [st.tsc[0] / 255, st.tsc[1] / 255, st.tsc[2] / 255]);
     cr.uniform(ref, 'u_ext', [g.top - org.y, g.bot - org.y]);
@@ -541,26 +552,30 @@ function createGpu(R, design, opts) {
   /* ---- text: atlas cu glifele necesare + zona stratului ---- */
   function prepText(p) {
     var n = p.leaf, e = R.effective({}, n), size = Math.round((e.fontSize || 40) * e._scale) || 1, fam = R.famOf(e, p.spec.chars);
-    var f = opts.fonts.get(fam, size, 'A');
+    var rich = [n.text].concat((n.conditions || []).map(function (c) { return c.then && c.then.text; })).join(' ').indexOf('**') >= 0;
+    var f = opts.fonts.get(rich ? R.normFam(fam) : fam, size, 'A');
     if (!f || !f.alpha) { p.dead = true; return; }
-    var sc = size / f.size, cells = {}, x = 0, y = 0, rowH = 0, i, cp, g, key;
+    var f2 = rich ? opts.fonts.get('bold', size, 'A') : null; if (f2 && !f2.alpha) f2 = null;
+    var F = f2 ? [f, f2] : [f], SC = F.map(function (x) { return size / x.size; });
+    var sc = SC[0], cells = {}, x = 0, y = 0, rowH = 0, i, cp, g, key;
     var chars = p.spec.chars, minTop = 1e9, maxBot = -1e9, maxAdv = 0, list = [];
-    for (i = 0; i < chars.length; i++) {
-      cp = chars.charCodeAt(i); key = f.glyphs[cp] ? cp : 63; g = f.glyphs[key]; if (!g || cells[key]) continue;
+    for (i = 0; i < chars.length * F.length; i++) {
+      var bi = Math.floor(i / chars.length), ft = F[bi]; sc = SC[bi];
+      cp = chars.charCodeAt(i % chars.length); key = ft.glyphs[cp] ? cp : 63; g = ft.glyphs[key]; if (!g || cells[bi + ':' + key]) continue;
       var cw = g[2] + 2, chh = g[3] + 2;
       if (g[2] && g[3]) {
         if (x + cw > FONT_AW) { x = 0; y += rowH; rowH = 0; }
-        cells[key] = { ax: x + 1, ay: y + 1, w: g[2], h: g[3], gx: g[0], gy: g[1] };
+        cells[bi + ':' + key] = { bi: bi, ax: x + 1, ay: y + 1, w: g[2], h: g[3], gx: g[0], gy: g[1] };
         x += cw; if (chh > rowH) rowH = chh;
         if (g[5] * sc < minTop) minTop = g[5] * sc; if ((g[5] + g[3]) * sc > maxBot) maxBot = (g[5] + g[3]) * sc;
       }
       if (g[6] * sc > maxAdv) maxAdv = g[6] * sc;
     }
     var AH = Math.max(4, y + rowH), data = Buffer.alloc(FONT_AW * AH);
-    for (key in cells) { var c = cells[key]; for (var r = 0; r < c.h; r++) f.alpha.copy(data, (c.ay + r) * FONT_AW + c.ax, (c.gy + r) * f.atlasW + c.gx, (c.gy + r) * f.atlasW + c.gx + c.w); }
+    for (key in cells) { var c = cells[key], fc = F[c.bi]; for (var r = 0; r < c.h; r++) fc.alpha.copy(data, (c.ay + r) * FONT_AW + c.ax, (c.gy + r) * fc.atlasW + c.gx, (c.gy + r) * fc.atlasW + c.gx + c.w); }
     if (AH > 2048 || textBytes + FONT_AW * AH * 2 > TEXT_BUDGET) { p.dead = true; return; }
     textBytes += FONT_AW * AH * 2;
-    p.f = f; p.sc = sc; p.size = size; p.cells = cells; p.atlas = { w: FONT_AW, h: AH, ch: 1, data: data };
+    p.F = F; p.SC = SC; p.f = f; sc = SC[0]; p.sc = sc; p.size = size; p.cells = cells; p.atlas = { w: FONT_AW, h: AH, ch: 1, data: data };
     var w = (e.width || 100) * e._scale, ax = e._cx + (e.align === 'left' ? -w / 2 : e.align === 'right' ? w / 2 : 0), yb = e._cy + size * 0.34;
     var mw = p.spec.max * maxAdv + 10, al = e.align || 'center';
     var x0 = al === 'left' ? ax - 6 : al === 'right' ? ax - mw : ax - mw / 2 - 6, x1 = al === 'left' ? ax + mw : al === 'right' ? ax + 6 : ax + mw / 2 + 6;
@@ -570,11 +585,11 @@ function createGpu(R, design, opts) {
     p.ax = ax; p.yb = yb; p.al = al; p.occ = null; p.baseA = null; p.lastStr = null; p.lastCol = null;
   }
   function layoutText(p, str) {
-    var f = p.f, sc = p.sc, i = 0, cp, g, w = 0, ch, arr = [];
-    for (ch of String(str)) { cp = ch.codePointAt(0); g = f.glyphs[cp] || f.glyphs[63]; if (g) { arr.push([cp, g]); w += g[6] * sc; } }
+    var i = 0, cp, g, w = 0, ch, arr = [], bi = 0;
+    for (ch of String(str)) { cp = ch.codePointAt(0); if (cp === 1) { bi = p.F.length > 1 ? 1 - bi : 0; continue; } g = p.F[bi].glyphs[cp] || p.F[bi].glyphs[63]; if (g) { arr.push([cp, g, bi]); w += g[6] * p.SC[bi]; } }
     var pen = p.al === 'center' ? p.ax - w / 2 : p.al === 'right' ? p.ax - w : p.ax, G4 = [], D4 = [];
     for (i = 0; i < arr.length && G4.length < NC * 4; i++) {
-      cp = arr[i][0]; g = arr[i][1]; var key = f.glyphs[cp] ? cp : 63, c = p.cells[key];
+      cp = arr[i][0]; g = arr[i][1]; var k = arr[i][2], sc = p.SC[k], key = p.F[k].glyphs[cp] ? cp : 63, c = p.cells[k + ':' + key];
       if (c && g[2] && g[3]) {
         var dx = pen + g[4] * sc - p.quad.x, dy = p.yb + g[5] * sc - p.quad.y;
         if (sc === 1) { dx = Math.round(dx + p.quad.x) - p.quad.x; dy = Math.round(dy + p.quad.y) - p.quad.y; }   // scara 1: CPU-ul copiaza pixel cu pixel (cel mai apropiat), nu interpoleaza
@@ -796,7 +811,7 @@ function createGpu(R, design, opts) {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
-      p.cur = null; p.curX = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
+      p.hidden = false; p.cur = null; p.curX = null; p.sentAng = null; p.sentOp = null; p.tgt = null; p.tgtAt = 0; p.int = 80;
       if (p.text) { if (!sendText(p, i)) return G.failText('creare refuzata local pentru textul "' + p.name + '"'); bytes += p.atlas.data.length * 2; log('gpu strat ' + p.ref + ': ' + p.info); continue; }
       if (p.bar) {
         if (!sendBar(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
@@ -896,6 +911,8 @@ function createGpu(R, design, opts) {
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
+        if (p.leaf._wh && p.hidden) continue;                 // in alt widget si deja stinsa: nimic de calculat
+        p.hidden = !!p.leaf._wh;
         var e = R.effective(sig, p.leaf);
         if (pop.on) { var k0 = underPop(p); if (k0 < 1) e._op = e._op * k0; } else if (p.leaf._gh) e.visible = false;
         if (sig.widget_hold && p.leaf._wd) e.visible = false;   // widgetul nou: textele apar odata cu imaginile lui
@@ -931,7 +948,7 @@ function createGpu(R, design, opts) {
     var h1 = process.hrtime(h0); G.tickUs += h1[0] * 1e6 + h1[1] / 1e3; G.ticks++;
   }
   function tickText(p, e, sig) {
-    var c = p.cl, hidden = e.visible === false || e._op <= 0, str = hidden ? '' : String(R.applyTokens(sig, e.text || ''));
+    var c = p.cl, hidden = e.visible === false || e._op <= 0, str = hidden ? '' : String(R.applyTokens(sig, R.richMark(e.text || '')));
     var col = R.colAlpha(e.color || '#ffffff', e._op), ck = col.join(',');
     if (str !== p.lastStr) {
       var L = layoutText(p, str);
