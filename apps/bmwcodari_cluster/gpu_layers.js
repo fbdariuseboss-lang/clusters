@@ -64,7 +64,7 @@ var DIG = '0123456789';
 var TOKCH = {
   '%viteza%': [DIG + '-', 3], '%turatie%': [DIG, 4], '%temp_apa%': [DIG + '-', 3], '%temp_ext%': [DIG + '-', 3], '%combustibil%': [DIG, 3],
   '%treapta_cutie%': [DIG, 1], '%cuplu%': [DIG + '-', 4], '%cuplu_max%': [DIG, 4], '%putere%': [DIG + '-', 4], '%putere_max%': [DIG, 4],
-  '%km%': [DIG, 5], '%procent_baterie%': [DIG, 3], '%kw_baterie%': [DIG + '-', 4], '%consum%': [DIG + '.-', 5], '%consum_tip_valoare%': [DIG + '.-', 5],
+  '%km%': [DIG + '-', 5], '%procent_baterie%': [DIG + '-', 3], '%kw_baterie%': [DIG + '-', 4], '%consum%': [DIG + '.-', 5], '%consum_tip_valoare%': [DIG + '.-', 5],
   '%ora%': [DIG + ':', 5], '%treapta_manual%': ['PRNDSM', 1], '%treapta%': ['PD' + DIG, 2],
   '%u_viteza%': ['km/hmp', 4], '%u_temp%': ['\u00b0CF', 2], '%u_putere%': ['kWCPhp', 2], '%u_dist%': ['kmi', 2], '%temperatura_afara%': [DIG + '-\u00b0CF', 5]
 };
