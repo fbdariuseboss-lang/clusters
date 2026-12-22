@@ -59,6 +59,7 @@ module.exports = function (CanvasMod) {
     '%max_power%':'%putere_max%','%max_torque%':'%cuplu_max%',
     '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%','%vehicle_traction%':'%tractiune%','%traction%':'%tractiune%',
     '%song%':'%melodie%','%gearbox_temp%':'%temp_cutie%','%acc%':'%acc_stare%','%acc_speed%':'%acc_viteza%','%acc_distance%':'%acc_distanta%','%electric_range%':'%km_electric%','%unit_consumption%':'%u_consum%','%speed_avg%':'%viteza_med%','%electric_consumption%':'%consum_el%','%electric_consumption_avg%':'%consum_el_med%','%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
+  function mmss(x){ if(!isFinite(x)||x<0) return '--:--'; var m=Math.floor(x/60), s=Math.floor(x%60); return m+':'+(s<10?'0':'')+s; }
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
     t=CANON[t]||t;
@@ -76,12 +77,12 @@ module.exports = function (CanvasMod) {
       case '%cuplu_max%': return String(Math.round(sig.cuplu_max||0));
       case '%putere_max%': return String(Math.round(cPower(sig.putere_max||0,u.power)));
       case '%putere%': return String(Math.round(cPower(sig.putere||0,u.power)));
-      case '%km%': return String(Math.round(cDist(sig.km||0,u.dist)));
-      case '%procent_baterie%': return String(Math.round(sig.procent_baterie||0));
+      case '%km%': if(sig.km_lipsa) return '--'; return String(Math.round(cDist(sig.km||0,u.dist)));
+      case '%procent_baterie%': if(sig.baterie_lipsa) return '--'; return String(Math.round(sig.procent_baterie||0));
       case '%kw_baterie%': return String(Math.round(sig.kw_baterie||0));
-      case '%consum%': return (sig.consum||0).toFixed(1);
+      case '%consum%': if(sig.consum_lipsa) return '--'; return (sig.consum||0).toFixed(1);
       case '%consum_tip%': return CONSUM_TIPURI[Math.round(sig.consum_tip||0)]||'';
-      case '%consum_tip_valoare%': return (sig.consum_med||0).toFixed(1);
+      case '%consum_tip_valoare%': if(sig.consum_med_lipsa) return '--'; return (sig.consum_med||0).toFixed(1);
       case '%mod_condus%': return DRIVE_MODES[Math.round(sig.mod_condus||0)]||'';
       case '%nume_strada%': return sig.nume_strada||'';
       case '%tractiune%': return sig.vehicle_traction||'2';
@@ -102,6 +103,10 @@ module.exports = function (CanvasMod) {
       case '%viteza_med%': return isFinite(sig.viteza_med) ? String(Math.round(sig.viteza_med)) : '--';
       case '%consum_el%': return isFinite(sig.consum_el) ? sig.consum_el.toFixed(1) : '--';
       case '%consum_el_med%': return isFinite(sig.consum_el_med) ? sig.consum_el_med.toFixed(1) : '--';
+      case '%speed_limit%': return sig.limita_viteza>0 ? String(Math.round(sig.limita_viteza)) : '--';
+      case '%media_timeelapsed%': return mmss(sig.media_trecut);
+      case '%media_timetotal%': return mmss(sig.media_total);
+      case '%media_timeleft%': return mmss(sig.media_ramas);
       case '%melodie%': return sig.melodie||'';
       case '%artist%': return sig.artist||'';
       case '%album%': return sig.album||'';
@@ -118,7 +123,7 @@ module.exports = function (CanvasMod) {
     '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%cuplu%','%cuplu_max%','%putere%','%putere_max%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%tractiune%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   TOKENS.push('%max_power%','%max_torque%','%battery_percent%','%battery_kw%','%consumption%','%consumption_type%','%consumption_avg%','%street_name%','%vehicle_traction%','%traction%');
   TOKENS.push('%presiune_fl%','%presiune_fr%','%presiune_rl%','%presiune_rr%','%temp_roata_fl%','%temp_roata_fr%','%temp_roata_rl%','%temp_roata_rr%','%u_presiune%','%tyre_fl%','%tyre_fr%','%tyre_rl%','%tyre_rr%','%tyre_temp_fl%','%tyre_temp_fr%','%tyre_temp_rl%','%tyre_temp_rr%','%unit_pressure%');
-  ['gearbox_temp','acc','acc_speed','acc_distance','electric_range','unit_consumption','speed_avg','electric_consumption','electric_consumption_avg','temp_cutie','acc_stare','acc_viteza','acc_distanta','km_electric','u_consum','viteza_med','consum_el','consum_el_med','song','melodie','artist','album'].forEach(function(n){ TOKENS.push('%'+n+'%'); });
+  ['gearbox_temp','acc','acc_speed','acc_distance','electric_range','unit_consumption','speed_avg','electric_consumption','electric_consumption_avg','temp_cutie','acc_stare','acc_viteza','acc_distanta','km_electric','u_consum','viteza_med','consum_el','consum_el_med','song','melodie','artist','album','media_timeelapsed','media_timetotal','media_timeleft','speed_limit'].forEach(function(n){ TOKENS.push('%'+n+'%'); });
   /* Semnal min/max la animatii: numar SAU placeholder in unitati de baza, ex. "%power_max%" (kW), "%torque_max%" (Nm), cu optional *0.8 sau /2 */
   var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km','%temp_cutie%':'temp_cutie','%acc_viteza%':'acc_viteza','%km_electric%':'km_electric'};
   function bval(sig,v){
@@ -442,6 +447,7 @@ module.exports = function (CanvasMod) {
      identic la pixel. Bordurile cu overlay-uri pe tot ecranul (iDrive 8: 65MB -> ~19MB) nu mai umplu memoria. */
   function putImage(key, data, w, h){ var im={ w:w, h:h, data:data }; finishOpaque(im,0,0,w-1,h-1); im.dx=0; im.dy=0; im.dw=w; im.dh=h; imgCache[key]=im; }
   function hasImage(key){ return !!imgCache[key]; }
+  function peekImage(key){ return imgCache[key]||null; }   // doar daca e deja decodata (nu decodeaza)
   function cropToOpaque(im){
     var ob=im._ob, w=im.w, h=im.h;
     if(!ob || ob.empty){ im.data=new Uint8Array(4); im.dx=0; im.dy=0; im.dw=1; im.dh=1; return; }
@@ -1521,6 +1527,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { putImage: putImage, hasImage: hasImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
-    drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
+  return { putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+    drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad }, unitDynamic: unitDynamic, units: function(design){ if(!design._annot){ annotate(design); design._annot=true; } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

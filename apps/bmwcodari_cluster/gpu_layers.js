@@ -216,12 +216,58 @@ function barCandidate(n) {
   return true;
 }
 /* stratul GPU sta PESTE baza: daca ceva de deasupra barei o atinge, bara ramane in stratul de pixeli */
-function covered(bar, above, cutouts) {
+function covered(bar, above, cutouts, R) {
   function box(x, y, w, h) { return [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; }
   var a = box(bar.cx || 0, bar.cy || 0, bar.width || 0, bar.height || 0);
   function hits(b) { return b[0] < a[2] && b[2] > a[0] && b[1] < a[3] && b[3] > a[1]; }
   if ((cutouts || []).some(function (r) { return r && hits([r.x, r.y, r.x + r.w, r.y + r.h]); })) return true;
-  return above.some(function (n) { return n.visible !== false && n.type !== 'mbar' && hits(box(n.cx || 0, n.cy || 0, n.width || 0, n.height || 0)); });
+  return above.some(function (n) {
+    if (n.visible === false || n.type === 'mbar' || !hits(box(n.cx || 0, n.cy || 0, n.width || 0, n.height || 0))) return false;
+    return pixelsOnBar(R, bar, n) !== false;    // necunoscut -> il consideram acoperit, ca inainte
+  });
+}
+
+/* Ce e peste bara poate avea dreptunghiul in coltul ei si totusi sa nu o atinga (conturul ei e inclinat), iar o
+   imagine poate avea pe acolo doar fundal transparent. true = atinge, false = sigur nu, null = nu se poate sti. */
+function pixelsOnBar(R, bar, n) {
+  if (!R || !R.peekImage || n.attachTo || n.rotation || (n.scale != null && +n.scale !== 1)) return null;
+  var i, k, cond = n.conditions || [], binds = n.bindings || [], thens = [];
+  for (i = 0; i < binds.length; i++) if (binds[i].prop !== 'fill' && binds[i].prop !== 'opacity') return null;
+  cond.forEach(function (c) { if (c.then) thens.push(c.then); if (c.otherwise) thens.push(c.otherwise); (c.cases || []).forEach(function (x) { if (x.then) thens.push(x.then); }); });
+  var newSrc = false;
+  for (i = 0; i < thens.length; i++) for (k in thens[i]) {
+    if (/^(cx|cy|width|height|rotation|scale|points|fontSize|text|align)$/.test(k)) return null;
+    if (k === 'src' || k === 'fillSrc') newSrc = true;
+  }
+  var e = R.effective({}, bar), geo = R.mbar.geom(e), st = R.mbar.style(e), mp = R.mbar.pad(st);
+  if (geo.horiz) return null;
+  var pad = Math.ceil((st.tow || 0) + 2);   // doar conturul; umbra moale de dedesubt nu conteaza
+  var w = n.width || 0, h = n.height || 0, x0 = (n.cx || 0) - w / 2, y0 = (n.cy || 0) - h / 2;
+  var imgs = null;
+  if (n.type === 'image' && n.src && !n.mediaCover && !newSrc) {
+    imgs = [];
+    [n.src, n.fillSrc].forEach(function (src) { if (!src || !imgs) return; var im = R.peekImage(src) || (R.decodePNG ? R.decodePNG(src) : null);   // oricum trebuie decodata la compunerea bordului
+      if (im) imgs.push(im); else imgs = null; });
+  }
+  /* randurile barei; marginea de sus / jos a unui text e goala (10%), altfel o eticheta lipita de capatul barei o tinea pe CPU */
+  var trim = n.type === 'text' ? h * 0.1 : 0;
+  var yTop = Math.max(Math.floor(geo.top), Math.ceil(y0 + trim)), yBot = Math.min(Math.ceil(geo.bot), Math.floor(y0 + h - trim));
+  for (var y = yTop; y <= yBot; y++) {
+    var yy = Math.max(geo.top, Math.min(geo.bot, y));
+    var xa = R.mbar.edgeX(geo.a, yy), xb = R.mbar.edgeX(geo.b, yy);
+    var lo = Math.max(Math.floor(Math.min(xa, xb) - pad), Math.floor(x0)), hi = Math.min(Math.ceil(Math.max(xa, xb) + pad), Math.ceil(x0 + w));
+    if (hi < lo) continue;
+    if (!imgs) return true;                              // chiar peste conturul barei
+    for (i = 0; i < imgs.length; i++) {
+      var im = imgs[i], sy = Math.floor((y - y0) / h * im.h) - (im.dy || 0), dw = im.dw == null ? im.w : im.dw, dh = im.dh == null ? im.h : im.dh;
+      if (sy < 0 || sy >= dh) continue;
+      for (var x = lo; x <= hi; x++) {
+        var sx = Math.floor((x - x0) / w * im.w) - (im.dx || 0);
+        if (sx >= 0 && sx < dw && im.data[(sy * dw + sx) * 4 + 3] > 8) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) return false; return true; }
@@ -386,7 +432,7 @@ function createGpu(R, design, opts) {
     if (u.some(function (n) { return notif.indexOf(n) >= 0; })) { idx += u.length; continue; }
     if (u.length === 1 && textCl && nText < MAX_TEXT && (tspec = textCandidate(u[0]))) { pieces.push({ leaf: u[0], base: null, index: idx, text: true, spec: tspec, ci: 1, cl: textCl }); nText++; }
     else if (u.length === 1 && candidate(u[0])) pieces.push({ leaf: u[0], base: null, index: idx });
-    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1).filter(function (n) { return notif.indexOf(n) < 0; }), design.cutouts)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
+    else if (u.length === 1 && barCandidate(u[0]) && !covered(u[0], leaves.slice(idx + 1).filter(function (n) { return notif.indexOf(n) < 0; }), design.cutouts, R)) pieces.push({ leaf: u[0], base: null, index: idx, bar: true });
     else if (u.length >= 2 && !R.unitDynamic([u[0]]) && u.slice(1).every(function (n) { return candidate(n) || (R.attachPath && followCandidate(n) && R.attachPath(n)); })) {
       for (j = 1; j < u.length; j++) pieces.push({ leaf: u[j], base: u[0], index: idx + j, follow: followCandidate(u[j]) });
     }

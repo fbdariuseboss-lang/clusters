@@ -28,7 +28,17 @@ function shrink(rgba,w,h){
 module.exports=function(deps){
   var M={}, hmi={ title:'', artist:'', album:'' }, main={ title:'', artist:'' }, players={};
   var cover=null, coverN=0, asm=null, filePath=null, lastSong='';
-  var seen={ meta:0, main:0, chunk:0, file:0 }, why='-';
+  var seen={ meta:0, main:0, chunk:0, file:0, time:0 }, why='-';
+  var prog=null, progRaw='nu a venit';   // { el, tot } in secunde
+
+  function secs(x,total){ return total>20000 ? x/1000 : x; }   // milisecunde sau secunde
+  function onTime(el,tot){
+    if(typeof el!=='number' || typeof tot!=='number') return;
+    seen.time++; progRaw=el+'/'+tot;
+    var e=secs(el,tot), t=secs(tot,tot);
+    prog=(t>0 && t<36000 && e>=0 && e<=t+1) ? { el:Math.min(e,t), tot:t } : null;
+  }
+  function onProgress(v){ var tot=pick(v,'total'); if(tot===undefined) return; seen.hmiTime=true; if(pick(v,'hasProgress')===false || pick(v,'hasProgress')===0){ prog=null; return; } onTime(pick(v,'elapsed'), tot); }
 
   function song(){ return hmi.title || main.title; }
   function artist(){ return hmi.artist || main.artist; }
@@ -54,7 +64,7 @@ module.exports=function(deps){
   /* piesa noua: coperta veche nu mai e valabila */
   function changed(){
     var s=song()+'|'+artist(); if(s===lastSong) return;
-    lastSong=s; dropCover(); filePath=null; fromPlayer();
+    lastSong=s; dropCover(); filePath=null; prog=null; fromPlayer();   // timpul vechi nu mai e al piesei noi
   }
 
   function onMeta(v){
@@ -102,18 +112,21 @@ module.exports=function(deps){
   }
 
   M.start=function(){
-    deps.watch(HMS, '1', { playerMetadata:onMeta, mainMenuMetadata:onMain, coverArt:onChunk }, 5000);
-    PLAYERS.forEach(function(n){ deps.watch(MPL, n, { currentItemMetadata:function(v){ onPlayer(n,v); } }, 10000); });
+    deps.watch(HMS, '1', { trackProgress:onProgress, playerMetadata:onMeta, mainMenuMetadata:onMain, coverArt:onChunk }, 5000);
+    PLAYERS.forEach(function(n){ deps.watch(MPL, n, { currentItemMetadata:function(v){ onPlayer(n,v); },
+      currentItemTime:function(v){ var p=players[n]; if(!seen.hmiTime && p && same(song(),p.title)) onTime(pick(v,'elapsed'), pick(v,'total')); } }, 10000); });
   };
   M.fill=function(o){
     function cut(s){ return s.length>40 ? s.slice(0,38).trim()+'...' : s; }
     o.melodie=cut(song()); o.artist=cut(artist()); o.album=cut(hmi.album); o.cover_src=null;
+    o.media_trecut=prog?Math.floor(prog.el):NaN; o.media_total=prog?Math.floor(prog.tot):NaN;
+    o.media_ramas=prog?o.media_total-o.media_trecut:NaN; o.media_progres=prog?prog.el/prog.tot*100:0;
     if(cover){ if(!deps.R.hasImage(cover.key)) deps.R.putImage(cover.key, cover.img.data, cover.img.w, cover.img.h); o.cover_src=cover.key; }
     return o;
   };
   M.line=function(){
     var t=song(), a=artist();
-    return 'NOU MEDIA: titlu='+(t?'da('+t.length+')':'nu')+' artist='+(a?'da('+a.length+')':'nu')+' | linii='+seen.meta+'/'+seen.main+' | coperta bucati='+seen.chunk+' fisiere='+seen.file+' playeri='+Object.keys(players).length+' | '+why;
+    return 'NOU MEDIA: titlu='+(t?'da('+t.length+')':'nu')+' artist='+(a?'da('+a.length+')':'nu')+' | linii='+seen.meta+'/'+seen.main+' | coperta bucati='+seen.chunk+' fisiere='+seen.file+' playeri='+Object.keys(players).length+' timp='+seen.time+' ('+progRaw+') | '+why;
   };
   return M;
 };
