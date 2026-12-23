@@ -238,7 +238,6 @@ module.exports=function(deps){
   function onRange(v){ er.raw=short(v); var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
 
   var MEDIA=require('./media_now.js')({ R:deps.R, watch:deps.watchPrivate });
-  var CAR=require('./car_render.js')({ R:deps.R, note:deps.note });
   var GROUPS={
     media:  function(){ MEDIA.start(); },
     bc:     function(){ deps.watch('de.bmw.body.Light', { IndicatorSteeringColumn:onStalk }); },
@@ -260,12 +259,10 @@ module.exports=function(deps){
     if(!design) return;
     var s; try { s=JSON.stringify(design.root||[], function(k,v){ return (typeof v==='string' && v.length>300) ? undefined : v; }); } catch(e){ return; }
     for(var g in USES) if(USES[g].test(s)) start(g);
-    if(/"carRender":true/.test(s)) CAR.start();   // nu e in GROUPS: raportul nu trebuie sa porneasca decodarea
   };
 
   X.fill=function(o){
     MEDIA.fill(o);
-    CAR.fill(o);
     o.acc=acc.state; o.volan=wheelShown(); o.volan_blink=o.volan>=3 ? (Math.floor(Date.now()/500)&1) : 0; o.acc_text=acc.lim||acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
@@ -277,7 +274,7 @@ module.exports=function(deps){
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
     return o;
   };
-  X.key=function(s){ return [s.car_src, s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){
@@ -294,9 +291,9 @@ module.exports=function(deps){
       'NOU CONSUM: acum='+f(cons.cur)+' mediu='+f(cons.avg)+' '+cons.unit+' | electric '+f(cons.elCur)+'/'+f(cons.elAvg)+' | viteza medie '+f(cons.speed),
       'NOU CONSUM brut: '+cons.raw,
       deps.installLine ? deps.installLine() : '',
-      MEDIA.line()].concat(CAR.line(), [
+      MEDIA.line(),
       'NOU AUTONOMIE electrica: '+f(er.km)+' km | '+er.raw
-    ]));
+    ]);
   };
   return X;
 };

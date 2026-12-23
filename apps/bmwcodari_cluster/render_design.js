@@ -193,9 +193,6 @@ module.exports = function (CanvasMod) {
     var e={}; for(var k in layer) e[k]=layer[k];
     if(layer._wh) e.visible=false;
     if(layer.mediaCover && sig.cover_src) e.src=sig.cover_src;   // coperta albumului in locul imaginii stratului
-    if(layer.carRender){   // "Masina mea": poza masinii, incadrata in strat fara sa fie turtita; fara poza = nimic
-      if(sig.car_src){ e.src=sig.car_src; var as=sig.car_asp; if(as>0 && e.width>0 && e.height>0){ if(as<=e.height/e.width) e.height=Math.max(1,Math.round(e.width*as)); else e.width=Math.max(1,Math.round(e.height/as)); } }
-      else if(sig.car_lipsa) e.visible=false; }
     if(layer._wt!=null) e.text=layer._wt;                                                     // "text notificare widget" = numele widgetului activ
     if(e.unitSrc && e.text) e.text=convLiterals(sig,e.text,e.unitSrc);                       // grup WIDGET inactiv: nu se randeaza deloc
     (layer.conditions||[]).forEach(function(c){
@@ -1021,7 +1018,7 @@ module.exports = function (CanvasMod) {
     if(n.attachTo) return true;                       // urmareste varful unei bare M
     if(n.conditions && n.conditions.length) return true;
     if(n.kind==='group') return (n.children||[]).some(nodeDynamic);
-    if(n.type==='map' || n.type==='mbar' || n.mediaCover || n.carRender) return true;
+    if(n.type==='map' || n.type==='mbar' || n.mediaCover) return true;
     if(n.type==='text' && /%[^%]+%/.test(n.text||'')) return true;
     return false;
   }
@@ -1164,7 +1161,7 @@ module.exports = function (CanvasMod) {
      cuantizeaza), deci nu pierdem precizie vizuala, doar sarim cadrele imperceptibile. */
   /* STABIL: effective() nu depinde de semnale (doar de steagurile _wh / _sa / _wt puse de widgeturi, shift lights si notificare).
      FIX: nici desenul nu depinde de semnale (fara placeholdere, harta, bare). */
-  function steadyLeaf(l){ return !(l.bindings&&l.bindings.length) && !(l.conditions&&l.conditions.length) && !l.attachTo && !l.unitSrc && !l.mediaCover && !l.carRender && l.type!=='mbar'; }
+  function steadyLeaf(l){ return !(l.bindings&&l.bindings.length) && !(l.conditions&&l.conditions.length) && !l.attachTo && !l.unitSrc && !l.mediaCover && l.type!=='mbar'; }
   function fixedLeaf(l){ return steadyLeaf(l) && l.type!=='map' && !(l.type==='text' && /%[^%]+%/.test(l.text||'')); }
   function flagTag(l){ return l._wh ? 'H' : (l._sa==null?'':l._sa)+'|'+(l._wt==null?'':'w'+l._wt); }
   function unitTag(unit){   // null = stratul trebuie verificat la fiecare cadru
