@@ -14,6 +14,8 @@
    ============================================================================ */
 
 var fs = require('fs');
+/* memoria e impartita intre toate aplicatiile (limita ~1000MB): motorul JavaScript tine heap-ul strans si il da inapoi (simulator: cu 20-40MB mai putin, fara incetinire) */
+try { require('v8').setFlagsFromString('--optimize_for_size'); } catch(e){}
 /* buffer circular de diagnostic: tine ultimele linii (DBG + evenimente) ca sa le pot
    trimite prin butonul "Trimite loguri" (ntfy). */
 /* ---- SCAN HEADUNIT (doar citire): cauta resursele de desen ale masinii (scene .ramses/.ramres, imagini, scripturi) ca sa stim de unde
@@ -511,6 +513,7 @@ function startEngine(ctx){
   /* schimbarea de widget: vechiul ramane pe ecran pana ajunge cel nou (widget_swap.js) */
   var SW=require('./widget_swap.js')({ log:function(t){ DBG(t); },
     freeze:function(on){ if(gpu) gpu.frozen=on; },
+    pending:function(){ return cr && cr.sock ? cr.sock.bufferSize : null; }, blocked:function(){ return !!(cr && cr.blocked); },
     onFlip:function(){ lastKey=''; sigAt=0; if(engine.widgetPending) widgetShown(0); widgetMap(); } });
 
   /* CUTIA NEAGRA (patratul negru care apare pe borduri custom, pe masini M / G22):
@@ -860,6 +863,7 @@ function startEngine(ctx){
     if(k==='widget_next') engine.nextWidget('setari');
     if(k==='scan_hu' && ctx.settings.get('scan_hu')==='on') engine.startScan();
     if(k==='widget_auto') applyWidgetAuto();
+    if(k==='waze_fps'){ wazeHeld=0; try { rehostMap(); } catch(e){} }
     if(k==='fps') applyFps();
     if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
     if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
@@ -1108,7 +1112,7 @@ function startEngine(ctx){
   var wazeHeld=0, mapHidden=false;
   function wazeHold(shown){
     if(!cr || !cr.ready || !cr.othersFps || !layer) return;
-    var fps=shown ? 20 : 15;
+    var fps=15; if(shown){ try { fps=parseInt(ctx.settings.get('waze_fps'),10)||20; } catch(e){ fps=20; } }
     if(fps===wazeHeld) return;
     try { cr.set(layer, { others_fps:fps }); wazeHeld=fps; DBG('waze: cel mult '+fps+' cadre/s ('+(shown?'harta in widget':'harta nu e in widget')+')'); }
     catch(e){ log.warn('others_fps: '+(e&&e.message||e)); }
@@ -1433,7 +1437,7 @@ function startEngine(ctx){
     cr.on('ready', function(){
       try {
         // o SINGURA data: la reconectare clientul isi reface singur straturile (altfel +11MB la fiecare reconectare)
-        if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
+        if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H, backing:Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) });
         wazeHeld=0; mapHidden=false;
         engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
@@ -1588,7 +1592,7 @@ function drawLauncher(c, engine){
 }
 
 /* SETTINGS: setarile aplicatiei, cu - si + */
-var SETNAMES={ demo:'Date demo', fps:'FPS', scan_hu:'Scanare headunit la pornire', banda_jos:'Acopera banda de jos BMW', gpu_text:'Texte pe placa video', gpu:'Ace pe placa video', netezire:'Netezire', rezervor:'Rezervor', hp:'Putere maxima', nm:'Cuplu maxim', unit_temp:'Temperatura', unit_speed:'Viteza', unit_dist:'Distanta', unit_power:'Putere', widget_next:'Urmatorul widget', widget_auto:'Widget automat', fus_orar:'Fus orar', shift_start:'Start shift lights', shift_stop:'Stop shift lights', vehicle_traction:'Tractiune (2WD/4WD)' };
+var SETNAMES={ demo:'Date demo', fps:'FPS', scan_hu:'Scanare headunit la pornire', banda_jos:'Acopera banda de jos BMW', gpu_text:'Texte pe placa video', gpu:'Ace pe placa video', netezire:'Netezire', rezervor:'Rezervor', hp:'Putere maxima', nm:'Cuplu maxim', unit_temp:'Temperatura', unit_speed:'Viteza', unit_dist:'Distanta', unit_power:'Putere', widget_next:'Urmatorul widget', widget_auto:'Widget automat', waze_fps:'Harta Waze (cadre/s)', fus_orar:'Fus orar', shift_start:'Start shift lights', shift_stop:'Stop shift lights', vehicle_traction:'Tractiune (2WD/4WD)' };
 function drawSettings(c, engine){
   drawTop(c, engine);
   var st=engine.settingsObj, all=(st&&st.schema)||[], PER=14, list=all.filter(function(s){ return s.key!=='shift_start' && s.key!=='shift_stop'; }), hasShift=list.length<all.length;

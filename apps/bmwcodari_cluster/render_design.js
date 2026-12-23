@@ -1387,7 +1387,7 @@ module.exports = function (CanvasMod) {
         st._pi++; st._uready=false; st._by=-1;
         if(st._pi<n && Date.now()>=deadline) return false;
       }
-      maskRegion(st._bgbuf,design,0,0,cv.w,cv.h); st.bg=st._bgbuf;
+      maskRegion(st._bgbuf,design,0,0,cv.w,cv.h); st.bg=st._bgbuf; _tmpC=null;
       st._phase='compose'; st._ci=0; st._by=-1; st._composeInit=false;
       if(Date.now()>=deadline) return false;
     }

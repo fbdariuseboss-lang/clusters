@@ -525,7 +525,12 @@ class ClusterRender extends EventEmitter {
             l.iw = o.w;
             l.ih = o.h;
         }
-        if (l.bpp) l.image = Buffer.alloc(l.bytes || l.iw * l.ih * l.bpp);
+        if (l.bpp) {
+            /* opts.backing: the app's own frame of exactly this size is used as the kept image (no second copy) */
+            const size = l.bytes || l.iw * l.ih * l.bpp;
+            l.image = o.backing && o.backing.length === size ? o.backing : Buffer.alloc(size);
+            delete o.backing;
+        }
         const ref = this.nextRef++;
         this.layers.set(ref, l);
         if (this.sock) this._send(this._layerMsg(ref, l));

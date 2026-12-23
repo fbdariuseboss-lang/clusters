@@ -3,7 +3,8 @@
  * widget_swap.js - schimbarea de widget dintr-o bucata. Node 8.16.2.
  * Vechiul widget ramane intreg pe ecran (piesele lui GPU inghetate, harta pe loc) cat cadrul cu widgetul nou e in drum;
  * abia dupa timpul de transfer apar textele / acele noi, harta si notificarea. Pana atunci BC nu mai schimba.
- * cluster-render nu confirma ce a primit: "gata" = socket golit + timpul de transfer estimat.
+ * cluster-render nu confirma ce a primit: "gata" = socket golit (toti octetii luati de cluster-render; 2MB in ~0,5 s,
+ * fata de 1,3 s cat iesea din estimare) + MARGIN_MS ca sa-i deseneze. Fara socket de urmarit: timpul estimat.
  * (Un strat ascuns in care sa urcam widgetul nu incape: serviciul are 16 MB de pixeli pentru toti, imaginile conteaza dublu.)
  *   stari: render (astept cadrul) -> load (cadrul e in drum) -> gata
  */
@@ -34,11 +35,30 @@ module.exports = function (o) {
         if (!s || s.stage !== 'render') return;
         var t = age(), wait = bytes ? Math.round(bytes / Math.max(1, rate)) + MARGIN_MS : 0;
         s.stage = 'load'; s.due = now() + wait;
-        note('#' + s.n + ' randat in ' + t + ' ms, trimit ' + Math.round(bytes / 1024) + ' KB, astept ' + wait + ' ms');
+        s.bytes = bytes; s.out = 0;
+        var real = !!(o.pending && o.pending() != null);
+        note('#' + s.n + ' randat in ' + t + ' ms, trimit ' + Math.round(bytes / 1024) + ' KB, ' + (real ? 'astept sa plece' : 'astept ' + wait + ' ms'));
+        if (real) watch(s);
     };
 
+    /* verificare proprie la 30 ms: bucla bordului poate fi rara (la 5 FPS = 200 ms) */
+    function watch(cur) {
+        setTimeout(function () {
+            if (s !== cur) return;
+            M.tick(o.blocked ? o.blocked() : false);
+            if (s === cur) watch(cur);
+        }, 30);
+    }
+
     M.tick = function (blocked) {
-        if (!s || s.stage !== 'load' || blocked || now() < s.due) return;
+        if (!s || s.stage !== 'load') return;
+        var q = o.pending ? o.pending() : null;
+        if (q == null) { if (blocked || now() < s.due) return; }
+        else if (s.bytes) {
+            if (blocked || q > 0) { s.out = 0; return; }
+            if (!s.out) s.out = now();
+            if (now() - s.out < MARGIN_MS) return;
+        }
         end('gata, schimbat');
         o.onFlip();
     };
