@@ -22,7 +22,7 @@ module.exports=function(deps){
   var on={}, X={};
   var bc={ last:null, seen:[], presses:0, at:0 };
   var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
-  var acc={ state:0, mod:0, set:NaN, bars:NaN, raw:'nu a venit' };
+  var acc={ lim:0, state:0, mod:0, set:NaN, bars:NaN, raw:'nu a venit' };
   var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
@@ -57,21 +57,52 @@ module.exports=function(deps){
   function onAssist(v){
     acc.n=(acc.n||0)+1;
     noteDisplay(v,'',0);
+    noteLim(v);
     var sym=find(v,'ldmSym');
     // viteza setata se ia si de la limitator (nu doar ACC), cat timp functia nu e oprita
     if(sym===undefined){ acc.raw='a venit fara ldmSym: '+Object.keys((v&&v.functionalLibraryData)||v||{}).slice(0,12).join(','); return; }
     var col=find(v,'ldmSymColor'), set=find(v,'cruiseCtrlSpeedHUD'), bars=find(v,'accBarsHUD');
-    acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC');
+    acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC')+' statusLimiter='+find(v,'statusLimiter');
     /* pe masina valorile vin ca NUME (LDM_SYM_ACC_ASSIST, LDM_ACTIVE, LDM_OFF); pe alte versiuni ca numere */
-    var isAcc, on, full;
-    if(typeof sym==='string'){ isAcc=/ACC|ASSIST|DCC/i.test(sym) && !/LIM/i.test(sym); full=/ASSIST_ASSIST/i.test(sym); }
-    else { isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69); full=false; }   // DCC / ACC / asistent de condus (fara limitator)
-    if(typeof col==='string') on=/OFF|NONE|INVALID/i.test(col) ? 0 : /INACTIVE|STANDBY|PASSIVE|INTERRUPT/i.test(col) ? 1 : /ACTIVE|OVERRIDE/i.test(col) ? 2 : 1;
+    var isAcc, isLim, on, full;
+    /* limitatorul e "SLD" (7-12 ca numar); are si el variante _ASSIST / _AUTO, deci nu trebuie luat drept ACC */
+    if(typeof sym==='string'){ isLim=/SLD|LIM/i.test(sym); isAcc=!isLim && /ACC|ASSIST|DCC/i.test(sym); full=/ASSIST_ASSIST/i.test(sym); }
+    else { isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69); isLim=sym>=7&&sym<=12; full=false; }
+    if(typeof col==='string') on=/OFF|NONE|INVALID/i.test(col) ? 0 : /INACTIVE|STANDBY|PASSIVE|INTERRUPT/i.test(col) ? 1 : /ACTIVE|OVERRIDE|CRITICAL/i.test(col) ? 2 : 1;
     else on=(col===1||col===2||col===4) ? 2 : col===3 ? 1 : 0;
     acc.state=isAcc ? on : 0;
+    acc.lim=isLim ? on : 0;   // 0 oprit, 1 asteptare, 2 activ
     acc.mod=!acc.state ? 0 : full ? 2 : 1;   // 1 = doar distanta, 2 = cu asistentul de directie
     acc.set=on && num(set) && set>=1 && set<=330 ? set : NaN;
     acc.bars=acc.state && num(bars) && bars>=1 && bars<=4 ? bars : NaN;
+  }
+
+  /* ---- LIMITATORUL de viteza (LIM): inca nu stim ce trimite masina -> tinem istoric cu tot ce se schimba in datele de asistenta ---- */
+  var lm={ prev:null, ev:[], combos:[], keys:[], noisy:{} };
+  function flat(o,p,out,d){ if(!o || typeof o!=='object' || d>3) return out;
+    for(var k in o){ var v=o[k], n=p?p+'.'+k:k; if(v!==null && typeof v==='object') flat(v,n,out,d+1); else out[n]=String(v).slice(0,40); } return out; }
+  function noteLim(v){
+    var now=flat((v&&v.functionalLibraryData)||v,'',{},0), t=new Date().toISOString().slice(11,19), ch=[], k;
+    lm.keys=Object.keys(now);
+    var c='sym='+find(v,'ldmSym')+' col='+find(v,'ldmSymColor')+' symACC='+find(v,'symbolACC');
+    var set=find(v,'cruiseCtrlSpeedHUD'), hit=null, i;
+    for(i=0;i<lm.combos.length;i++) if(lm.combos[i].c===c) hit=lm.combos[i];
+    if(!hit){ lm.combos.push(hit={ c:c, t:t, set:[] }); if(lm.combos.length>10) lm.combos.shift(); }
+    if(hit.set.indexOf(set)<0){ hit.set.push(set); if(hit.set.length>4) hit.set.shift(); }
+    if(lm.prev) for(k in now) if(now[k]!==lm.prev[k]){
+      lm.noisy[k]=(lm.noisy[k]||0)+1;
+      if(lm.noisy[k]<=25) ch.push(k.split('.').pop()+':'+lm.prev[k]+'>'+now[k]);   // ce se schimba fara oprire nu mai e notat
+    }
+    lm.prev=now;
+    if(ch.length){ lm.ev.push(t+' '+ch.slice(0,8).join(' ')); if(lm.ev.length>10) lm.ev.shift(); }
+  }
+  function limiterLines(){
+    var L=['NOU LIMITATOR acum: '+(acc.n?acc.raw:'datele de asistenta nu au venit')+' | citiri='+(acc.n||0)];
+    lm.combos.forEach(function(x){ L.push(('NOU LIMITATOR vazut '+x.t+' '+x.c+' set='+x.set.join(',')).slice(0,150)); });
+    lm.ev.slice().reverse().forEach(function(e){ for(var i=0;i<e.length && i<200;i+=100) L.push('NOU LIMITATOR schimbare '+e.slice(i,i+100)); });
+    var names=lm.keys.map(function(k){ return k.replace(/^functionalLibraryData\./,''); }).join(' ');
+    for(var i=0;i<names.length && i<900;i+=100) L.push('NOU LIMITATOR campuri '+names.slice(i,i+100));
+    return L;
   }
 
   /* ---- consum (calculatorul de bord): valorile sunt x10 ---- */
@@ -152,7 +183,7 @@ module.exports=function(deps){
     if(lim.cat) return; lim.cat=[]; lim.catState='se citeste';
     require('fs').readFile(deps.catalogPath||'/etc/oap/someip/someip-interfaces.json','utf8',function(err,txt){
       if(err){ lim.catState='negasit ('+(err.code||err.message)+')'; return; }
-      var re=/"([A-Za-z0-9_.]{3,120})"/g, want=/TrafficSign|SpeedLimit|LimitSpeed|Tempolimit|SpeedWarning/i, pos=0, seen={}, STEP=16384;
+      var re=/"([A-Za-z0-9_.]{3,120})"/g, want=/TrafficSign|SpeedLimit|LimitSpeed|Tempolimit|SpeedWarning|Limiter|ManualSpeed/i, pos=0, seen={}, STEP=16384;
       (function step(){ var part=txt.substr(pos,STEP+200), m; re.lastIndex=0;
         while((m=re.exec(part))){ if(want.test(m[1]) && !seen[m[1]]){ seen[m[1]]=1; if(lim.cat.length<60) lim.cat.push(m[1]); } }
         pos+=STEP; if(pos<txt.length) setTimeout(step,8); else { txt=null; lim.catState='gata, '+lim.cat.length+' nume'; } })();
@@ -204,7 +235,7 @@ module.exports=function(deps){
   var USES={ acc:/%acc|"signal":"acc/, cons:/%consum|consum|%electric_consum|%viteza_med%|%unit_consumption%/, gb:/temp_cutie|%gearbox_temp%/, erange:/km_electric|%electric_range%/, sli:/%speed_limit%|limita_viteza|depasire_limita/, media:/%song%|%melodie%|%artist%|%album%|%media_|"signal":"media_|"mediaCover":true/ };
   X.need=function(design, widgets){
     if(widgets) start('bc');
-    if(design){ start('hb'); start('sli'); }
+    if(design){ start('hb'); start('sli'); start('acc'); }
     if(!design) return;
     var s; try { s=JSON.stringify(design.root||[], function(k,v){ return (typeof v==='string' && v.length>300) ? undefined : v; }); } catch(e){ return; }
     for(var g in USES) if(USES[g].test(s)) start(g);
@@ -212,7 +243,7 @@ module.exports=function(deps){
 
   X.fill=function(o){
     MEDIA.fill(o);
-    o.acc=acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars;
+    o.acc=acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
@@ -223,17 +254,17 @@ module.exports=function(deps){
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
     return o;
   };
-  X.key=function(s){ return [s.acc, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.acc, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){
     X.all();
     var s=X.sport();
-    return limitLines().concat([
+    return limiterLines().concat(limitLines(), [
       'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
       'NOU FRANA acum: '+hb.raw,
       'NOU FRANA schimbari: '+(hb.seen.map(function(x){ return x.t+' '+x.v; }).join(' | ')||'niciuna'),
-      'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' mod='+acc.mod+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
+      'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' mod='+acc.mod+' limitator='+acc.lim+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
       'NOU PUTERE sport: '+(s?Math.round(s.kw*1.35962)+'CP '+Math.round(s.nm)+'Nm':'-')+' | cadran '+sp.pKw+'/'+sp.tNm+' % '+sp.pPct+'/'+sp.tPct,
       'NOU PUTERE brut: '+sp.raw+' | scala '+sp.rawS,
       'NOU ULEI CUTIE: '+f(gbTemp())+' C | semnal='+f(gb.basic===null?NaN:gb.basic)+(gb.basicOk?' (se schimba)':' (inca neschimbat)')+' diagnoza='+(gb.uds===null?gb.why:gb.uds),

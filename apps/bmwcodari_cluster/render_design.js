@@ -914,7 +914,8 @@ module.exports = function (CanvasMod) {
   }
   /* ---- WIDGETURI: grupuri bifate "ESTE WIDGET" (n.widget, n.widgetOrd = ordinea bifarii). Doar unul e vizibil;
      restul NU se randeaza (effective -> visible=false). Steagurile sunt ne-enumerabile ca sa nu ajunga in designs.json. ---- */
-  function wdef(n,k,v){ try { Object.defineProperty(n,k,{value:v,writable:true,configurable:true,enumerable:false}); } catch(e){ n[k]=v; } }
+  function wdef(n,k,v){ if(Object.prototype.hasOwnProperty.call(n,k)){ n[k]=v; return; }   // exista deja (ne-enumerabil): scriere simpla, mult mai ieftina
+    try { Object.defineProperty(n,k,{value:v,writable:true,configurable:true,enumerable:false}); } catch(e){ n[k]=v; } }
   function widgetGroups(design){ var ws=[]; (function f(nodes){ (nodes||[]).forEach(function(n){ if(n.kind==='group'){ if(n.widget) ws.push(n); else f(n.children); } }); })(design.root||[]);
     return ws.map(function(g,i){ return {g:g,i:i}; }).sort(function(a,b){ return ((a.g.widgetOrd||1e9)-(b.g.widgetOrd||1e9))||(a.i-b.i); }).map(function(x){ return x.g; }); }
   function applyWidgets(design, idx){
@@ -1157,7 +1158,18 @@ module.exports = function (CanvasMod) {
      Pasii sunt sub pragul perceptiei, dar taie enorm din redesenarile inutile (ex. jitter rpm
      la ralanti). Cand stratul chiar se redeseneaza, o face la valoarea EXACTA (drawUnit nu
      cuantizeaza), deci nu pierdem precizie vizuala, doar sarim cadrele imperceptibile. */
+  /* STABIL: effective() nu depinde de semnale (doar de steagurile _wh / _sa / _wt puse de widgeturi, shift lights si notificare).
+     FIX: nici desenul nu depinde de semnale (fara placeholdere, harta, bare). */
+  function steadyLeaf(l){ return !(l.bindings&&l.bindings.length) && !(l.conditions&&l.conditions.length) && !l.attachTo && !l.unitSrc && !l.mediaCover && l.type!=='mbar'; }
+  function fixedLeaf(l){ return steadyLeaf(l) && l.type!=='map' && !(l.type==='text' && /%[^%]+%/.test(l.text||'')); }
+  function flagTag(l){ return l._wh ? 'H' : (l._sa==null?'':l._sa)+'|'+(l._wt==null?'':'w'+l._wt); }
+  function unitTag(unit){   // null = stratul trebuie verificat la fiecare cadru
+    if(unit._fix===undefined){ var f=true; for(var i=0;i<unit.length;i++) if(!fixedLeaf(unit[i])) f=false; unit._fix=f; }
+    if(!unit._fix) return null;
+    var s=flagTag(unit[0]); for(var j=1;j<unit.length;j++) s+='#'+flagTag(unit[j]); return s;
+  }
   function leafKey(sig, layer, q){
+    if(layer._wh && !(layer.conditions&&layer.conditions.length)) return 'H';   // widget inactiv: ascuns, fara alte calcule
     var e=effective(sig, layer);
     if(e.visible===false || e._op<=0) return 'H';
     var rot=e._rot, fill=e._fill, cx=e._cx, cy=e._cy, op=e._op, sc=e._scale;
@@ -1518,6 +1530,8 @@ module.exports = function (CanvasMod) {
     }
     var units=st.units, n=units.length, dirties=[];
     for(var j=0;j<n;j++){
+      var tag=unitTag(units[j]);
+      if(tag!==null){ if(units[j]._tag===tag) continue; units[j]._tag=tag; }   // strat fix, cu aceleasi steaguri: cheia e aceeasi
       var k=unitKey(sig, units[j], q);
       if(k!==st.keys[j]){
         var ob=st.bbox[j], nb=unitBBox(cv, sig, units[j]);
@@ -1705,6 +1719,6 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad, vert: mbarVert }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; } };
 };

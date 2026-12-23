@@ -98,6 +98,7 @@ var ClusterRenderMod = require('./cluster_render_client.js');
 var ClusterRender = ClusterRenderMod.ClusterRender;
 var DEFAULT_PATH = ClusterRenderMod.DEFAULT_PATH || '/dev/shm/cluster-render/render.sock';
 var makeRenderer = require('./render_design.js');
+var FadeMod = require('./fade.js');
 /* plasa: daca build-ul nu a inclus designs.json, deschidem GOL (nu crapam) */
 var data; try { data = require('./designs.json'); } catch(e){ data = { designs:[], vehicles:[], active:null }; DBG('designs.json LIPSESTE din pachet: ' + (e&&e.message||e)); }
 var FontsMod = null; try { FontsMod = require('./kit/fonts'); } catch(e){ DBG('kit/fonts: '+(e&&e.message||e)); }
@@ -590,11 +591,14 @@ function startEngine(ctx){
   var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
   function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
   var cr2=null, gpuTextOff='';
+  /* fade-in la pornirea unui bord (fade.js) */
+  var fade=FadeMod.create(function(m){ DBG(m); }), fadedFor=null;
   /* a doua conexiune la cluster-render: 8 straturi in plus, pentru texte pe GPU (aceeasi idee ca hud.js "conn") */
   function getClient2(){
     if(cr2) return cr2;
     try {
       cr2=new ClusterRender(ctx.spec.id+'_2', DEFAULT_PATH);
+      fade.attach(cr2);
       cr2.on('error', function(e){ DBG('conexiunea 2 eroare: '+(e&&e.message||e)); });
       cr2.on('layer', function(ref, state, reason){ var s='c2:'+ref+':'+state+(reason?'('+reason+')':''); LAYER_EV.push(s); if(LAYER_EV.length>8) LAYER_EV.shift(); if(state!=='shown') DBG('strat '+s); if(gpu) gpu.event(ref, state, reason, 1); });
       cr2.on('refused', function(op, ref, reason){ var s='c2 '+op+' '+ref+': '+reason; REFUSED.push(s); if(REFUSED.length>4) REFUSED.shift(); DBG('REFUZAT '+s); if(gpu) gpu.refused(ref, reason, 1); });
@@ -616,11 +620,14 @@ function startEngine(ctx){
     if(!layer || !cr || !cr.ready) return;
     try {
       if(!engine.curDesign){
+        fadedFor=null;
         showLayer(false);   // OFF: layer ascuns -> cluster din fabrica 100% (BC, meniuri, treapta)
         engine.resetFrame();
         return;
       }
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
+      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; if(!ctx.settings || !ctx.settings.get || ctx.settings.get('opening_anim')!=='off') fade.arm(); }   // bord nou: invizibil cat se incarca (setarea "Opening animation")
+      else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && (!gpu || gpu.live || gpu.failed)) fade.go();
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       var sig=liveSig();
@@ -1402,6 +1409,7 @@ function startEngine(ctx){
     if(Waze){ try { waze = new Waze({ dataDir: ctx.dataDir }, log, function(){}); waze.start(); } catch(e){ log.warn('waze init: '+(e&&e.message||e)); waze=null; } }
 
     cr = new ClusterRender(ctx.spec.id, DEFAULT_PATH);
+    fade.attach(cr);
     cr.on('error', function(e){ log.warn('cluster-render error: '+(e&&e.message||e)); });   // fara asta o eroare de socket ar ucide app-ul
     cr.on('ready', function(){
       try {

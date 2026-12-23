@@ -943,9 +943,15 @@ function createGpu(R, design, opts) {
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         if (p.leaf._wh && p.hidden) continue;                 // in alt widget si deja stinsa: nimic de calculat
         p.hidden = !!p.leaf._wh;
-        var e = R.effective(sig, p.leaf);
-        if (pop.on) { var k0 = underPop(p); if (k0 < 1) e._op = e._op * k0; } else if (p.leaf._gh) e.visible = false;
-        if (sig.widget_hold && p.leaf._wd) e.visible = false;   // widgetul nou: textele apar odata cu imaginile lui
+        var k0 = pop.on ? underPop(p) : 1, gh = !pop.on && p.leaf._gh, hold = sig.widget_hold && p.leaf._wd, e;
+        if (p.text && k0 === 1 && !gh && !hold && (p.steady === undefined ? (p.steady = R.steadyLeaf(p.leaf)) : p.steady)) {
+          var tg = R.flagTag(p.leaf); if (p.eTag !== tg) { p.eFix = R.effective(sig, p.leaf); p.eTag = tg; }
+          e = p.eFix;                              // text fara conditii / legaturi: stratul calculat se refoloseste (nu il modifica)
+        } else {
+          e = R.effective(sig, p.leaf);
+          if (k0 < 1) e._op = e._op * k0;
+          if (gh || hold) e.visible = false;       // sub notificare / widgetul nou: textele apar odata cu imaginile lui
+        }
         if (p.text) { tickText(p, e, sig); continue; }
         var ang = p.bar ? (p.hz ? p.hz.cx - R.mbar.tip(sig, e) : R.mbar.tip(sig, e) - p.quad.y) : p.follow ? e._cy - p.quad.y : (e._rot || 0), op = e.visible === false ? 0 : e._op;
         /* netezire adaptiva: masina trimite datele la un ritm al ei; glisam acul cam cat tine un interval, ca
