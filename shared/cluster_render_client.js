@@ -383,8 +383,18 @@ class ClusterRender extends EventEmitter {
         this._write(jsonMessage(obj));
     }
 
+    /* beginBatch() ... endBatch(): the JSON messages in between (uniforms) leave as one write. Not for creating
+     * layers or sending pixels: frames are written directly and would overtake the queued messages. */
+    beginBatch() { if (!this._batch) this._batch = []; }
+    endBatch() {
+        const a = this._batch;
+        this._batch = null;
+        if (a && a.length) this._write(a.length === 1 ? a[0] : Buffer.concat(a));
+    }
+
     _write(m) {
         if (!this.sock || !this.connected) return;
+        if (this._batch) { this._batch.push(m); return; }
         if (!this.sock.write(m)) this.blocked = true;
     }
 

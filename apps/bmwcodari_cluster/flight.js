@@ -44,6 +44,19 @@ function memInfo() {
 }
 function memText() { var m = memInfo(); return 'limita aplicatie=' + show(m.limit) + 'MB folosit=' + show(m.used) + 'MB refuzuri=' + show(m.fail) + ' | liber in sistem=' + show(m.free) + 'MB'; }
 
+/* numele aplicatiei fiecarui proces, citit o singura data: /proc/<pid>/cmdline se citeste din memoria acelui proces,
+   deci pentru unul mutat in swap ar fi adus inapoi de pe disc la fiecare citire */
+var APPS = {};
+function appOf(pid, name) {
+  var key = pid + ':' + name;
+  if (APPS[key] !== undefined) return APPS[key];
+  var cmd = read('/proc/' + pid + '/cmdline').split('\u0000').slice(1).join(' ');
+  var cwd = ''; try { cwd = fs.readlinkSync('/proc/' + pid + '/cwd'); } catch (e) {}
+  var app = /apps?\/([A-Za-z0-9_.\-]+)/.exec(cmd) || /apps?\/([A-Za-z0-9_.\-]+)/.exec(cwd);
+  if (!app) { var last = cmd.split(' ').filter(function (a) { return a && a.charAt(0) !== '-'; })[0] || cwd; last = last.replace(/\/+$/, '').split('/').slice(-2).join('/'); if (last) app = [last, last]; }
+  return (APPS[key] = app ? app[1] : (name || '?'));
+}
+
 /* ce umple limita de memorie: felurile de memorie din cgroup si cele mai mari procese din el */
 function cgDetail() {
   var d = findCgroup(), L = [];
@@ -56,11 +69,7 @@ function cgDetail() {
   for (var i = 0; i < procs.length && i < 150; i++) {
     var s = read('/proc/' + procs[i] + '/status'), r = /VmRSS:\s+(\d+)/.exec(s), nm = /Name:\s+(.+)/.exec(s);
     if (!r) continue;
-    var cmd = read('/proc/' + procs[i] + '/cmdline').split('\u0000').slice(1).join(' ');
-    var cwd = ''; try { cwd = fs.readlinkSync('/proc/' + procs[i] + '/cwd'); } catch (e) {}
-    var app = /apps?\/([A-Za-z0-9_.\-]+)/.exec(cmd) || /apps?\/([A-Za-z0-9_.\-]+)/.exec(cwd);
-    if (!app) { var last = cmd.split(' ').filter(function (a) { return a && a.charAt(0) !== '-'; })[0] || cwd; last = last.replace(/\/+$/, '').split('/').slice(-2).join('/'); if (last) app = [last, last]; }
-    list.push({ mb: Math.round(+r[1] / 1024), nm: (app ? app[1] : (nm ? nm[1] : '?')) + (+procs[i] === process.pid ? '(noi)' : '') }); n++;
+    list.push({ mb: Math.round(+r[1] / 1024), nm: appOf(procs[i], nm ? nm[1] : '?') + (+procs[i] === process.pid ? '(noi)' : '') }); n++;
   }
   list.sort(function (a, b) { return b.mb - a.mb; });
   if (n) L.push('procese(' + n + '): ' + list.slice(0, 8).map(function (p) { return p.nm + '=' + p.mb; }).join(' '));

@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.5.21",
+  "version": "0.5.22",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,

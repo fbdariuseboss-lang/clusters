@@ -530,9 +530,9 @@ function createGpu(R, design, opts) {
     return [out.slice(0, 4), out.slice(4, 8), out.slice(8, 12)];
   }
   function barColors(p, e) {
-    var st = R.mbar.style(e);
-    var k = [e.color, e.color2, e.tipColor].join();
+    var k = e.color + ',' + e.color2 + ',' + e.tipColor;
     if (k === p.colKey) return 0;
+    var st = R.mbar.style(e);
     p.colKey = k;
     [['u_c1', st.c1], ['u_c2', st.c2], ['u_ct', st.ct]].forEach(function (c) { cr.uniform(p.ref, c[0], [c[1][0] / 255, c[1][1] / 255, c[1][2] / 255]); });
     return 3;
@@ -938,6 +938,7 @@ function createGpu(R, design, opts) {
       var now = Date.now(), dt = lastTick ? now - lastTick : TICK_MS; lastTick = now;
       var sig = getSig();
       if (pop.on) popTick(sig, dt);
+      for (var b = 0; b < pieces.length; b++) { var bc = clOf(pieces[b]); if (bc && bc.beginBatch) bc.beginBatch(); }
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
         if (G.frozen && p.leaf._wd) continue;                  // widget in curs de schimbare: cele vechi raman, cele noi asteapta
@@ -981,9 +982,11 @@ function createGpu(R, design, opts) {
           p.sentOp = op; G.sent++;
         }
       }
-    } catch (e2) { G.fail('tick: ' + (e2 && e2.message || e2)); }
+    } catch (e2) { endBatches(); G.fail('tick: ' + (e2 && e2.message || e2)); }
+    endBatches();
     var h1 = process.hrtime(h0); G.tickUs += h1[0] * 1e6 + h1[1] / 1e3; G.ticks++;
   }
+  function endBatches() { for (var i = 0; i < pieces.length; i++) { var c = clOf(pieces[i]); if (c && c.endBatch) c.endBatch(); } }
   function tickText(p, e, sig) {
     var c = p.cl, hidden = e.visible === false || e._op <= 0, str = hidden ? '' : String(R.applyTokens(sig, R.richMark(e.text || '')));
     var col = R.colAlpha(e.color || '#ffffff', e._op), ck = col.join(',');

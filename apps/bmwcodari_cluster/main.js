@@ -427,9 +427,10 @@ function startEngine(ctx){
       var idx=driveIdxOf(m); if(idx==null) return;
       ext.driveFes=idx; if(idx!==0) ext.fesWorks=true;   // FES chiar raporteaza (nu e masina M blocata pe Comfort)
     },
-    /* CUPLUL: inlocuieste citirea din kit (acelasi semnal si aceeasi scalare), dar il si recitim de 4 ori/s si tinem varfurile pentru log */
+    /* CUPLUL: inlocuieste citirea din kit (acelasi semnal si aceeasi scalare) si tinem varfurile pentru log. Masina il trimite singura
+       (~30 schimbari/s in loguri), deci nu-l mai cerem de 4 ori/s: o data pe secunda, ca rezerva (cererile trec prin vsomeipd) */
     'statusActualValueTorque2': function(v){ tqFeed(v); },
-    '$pollMs':250 },
+    '$pollMs':1000 },
     'de.bmw.infotainment.misc.MDrive': { 'controlDisplayMSystems': function(v){   // masini M: modul din M Setup
       var idx=mDriveIdxOf(v); if(idx!=null) ext.driveM=idx;
     },
@@ -934,10 +935,14 @@ function startEngine(ctx){
     keys.forEach(function(k){ var c=REC.ch[k]; L.push((c.n>20?'(continuu) ':'>> ')+k+': '+c.first+' -> '+c.now+'  ('+c.n+'x) valori: '+c.vals.join(', ')); });
     return L;
   };
-  setTimeout(function(){ try { if(CarProbe) CarProbe.run({ renderer: cr && cr.backend ? { backend:cr.backend, targets:cr.targets } : null }); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }, 45000);   // o singura data: unde e imaginea masinii
+  /* CERCETAREA UNITATII (car_probe: cauta prin mii de foldere pana la 90 s, citeste procese, lista de semnale, test de viteza) rula
+     singura la fiecare pornire, pe un procesor deja la 100%. Acum porneste doar cand deschizi CITIRE DATE (o data). */
+  var probed=false;
+  function probeCar(){ if(probed || !CarProbe) return; probed=true; try { CarProbe.run({ renderer: cr && cr.backend ? { backend:cr.backend, targets:cr.targets } : null }); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }
   engine.dataLines=function(){
     var L=engine.recLines();
     if(REC.on) return L;
+    probeCar();
     L.push('=== DATE MASINA (START CITIRE = inregistrezi un buton)');
     L.push(engine.motorText()); L.push(engine.batteryText());
     L.push('HIB mod condus: brut='+(ext.fesRaw||'nu a venit')+' idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
@@ -987,7 +992,8 @@ function startEngine(ctx){
         +(Flight?(function(){ var m=memNow(); return (m.limit!=null?' cg='+m.used+'/'+m.limit:'')+(m.free!=null?' liber='+m.free:''); })():''));
       if(BB.length>15) BB.shift(); if(++bbN%3===0 || (hh.lag||0)>250) fs.writeFileSync(BBF, BB.join('\n'));
       /* detaliu de memorie (ce proces/categorie umple cgroup-ul): doar din 10 in 10 s, sau imediat daca memoria e aproape plina */
-      var mNow=memNow(); if(Flight && (bbN%10===0 || (mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85))){
+      var mNow=memNow(); /* cu memoria aproape plina (mereu, pe masinile cu multe aplicatii) la 5 s, nu in fiecare secunda */
+      if(Flight && bbN%((mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85)?5:10)===0){
         try { fs.writeFileSync(CGF, JSON.stringify({ at:new Date(now).toISOString().slice(11,19), limit:mNow.used+'/'+mNow.limit, lines:Flight.cgDetail() })); } catch(e){} }
       } catch(e){}
     HS.prev=cur; HS.lagMax=0; HS.at=now;
@@ -1157,10 +1163,17 @@ function startEngine(ctx){
   var BOARDS_URL='https://raw.githubusercontent.com/fbdariuseboss-lang/clusters/main/apps/bmwcodari_cluster/designs.json';
   var LIVE_PATH=(ctx.dataDir||'.')+'/designs_live.json';
   var fps0={}, lastBody='', etag='', nReload=0;
-  function fpOf(list){ var o={}; (list||[]).forEach(function(d){ o[d.id]=JSON.stringify(d, function(k,v){ return (k==='_annot'||k==='_stripTop'||k==='_kind'||k==='_baseCache')?undefined:v; }); }); return o; }
+  /* MEMORIE: tinem doar amprente (md5), nu textele intregi - inainte doua copii ale tuturor bordurilor (~15MB) */
+  function digest(s){ return require('crypto').createHash('md5').update(s).digest('hex'); }
+  function fpOf(list){ var o={}; (list||[]).forEach(function(d){ o[d.id]=digest(JSON.stringify(d, function(k,v){ return (k==='_annot'||k==='_stripTop'||k==='_kind'||k==='_baseCache')?undefined:v; })); }); return o; }
+  /* aceeasi imagine folosita in mai multe straturi / borduri: JSON.parse face cate o copie pentru fiecare, pastram una */
+  function shareImages(list){ var seen=Object.create(null); (function f(o){ Object.keys(o).forEach(function(k){ var v=o[k];
+    if(typeof v==='string'){ if(v.length>2000){ if(seen[v]!==undefined) o[k]=seen[v]; else seen[v]=v; } } else if(v && typeof v==='object') f(v); }); })(list||[]); }
+  shareImages(data.designs);
   fps0=fpOf(data.designs);
   function applyBoards(nd, srcLabel){
     if(!nd || !Array.isArray(nd.designs) || !nd.designs.length) return false;
+    shareImages(nd.designs);
     var nf=fpOf(nd.designs), same=Object.keys(nf).length===Object.keys(fps0).length && Object.keys(nf).every(function(k){ return nf[k]===fps0[k]; });
     var vehSame=!Array.isArray(nd.vehicles) || JSON.stringify(nd.vehicles)===JSON.stringify(data.vehicles||[]);
     if(same && vehSame) return true;                       // nimic nou
@@ -1193,9 +1206,9 @@ function startEngine(ctx){
         var body=''; res.setEncoding('utf8');
         res.on('data', function(c){ body+=c; if(body.length>12*1024*1024){ try{req.destroy();}catch(e){} } });
         res.on('end', function(){
-          if(body===lastBody){ etag=res.headers.etag||etag; return; }
+          var h=digest(body); if(h===lastBody){ etag=res.headers.etag||etag; return; }
           var nd=null; try { nd=JSON.parse(body); } catch(e){ DBG('fetch borduri JSON invalid'); return; }
-          if(applyBoards(nd, 'GitHub')){ lastBody=body; etag=res.headers.etag||''; try { fs.writeFileSync(LIVE_PATH, body); } catch(e){} }
+          if(applyBoards(nd, 'GitHub')){ lastBody=h; etag=res.headers.etag||''; try { fs.writeFileSync(LIVE_PATH, body); } catch(e){} }
         });
       });
       req.setTimeout(8000, function(){ try{ req.destroy(); }catch(e){} });
@@ -1203,7 +1216,7 @@ function startEngine(ctx){
     } catch(e){ DBG('fetch borduri exc: '+(e&&e.message||e)); }
   }
   function startBoardSync(){
-    try { if(fs.existsSync(LIVE_PATH)){ var cached=fs.readFileSync(LIVE_PATH,'utf8'); if(applyBoards(JSON.parse(cached), 'cache')) lastBody=cached; } } catch(e){}
+    try { if(fs.existsSync(LIVE_PATH)){ var cached=fs.readFileSync(LIVE_PATH,'utf8'); if(applyBoards(JSON.parse(cached), 'cache')) lastBody=digest(cached); } } catch(e){}
     fetchBoards();                                        // reimprospatare acum
     try { var t=setInterval(fetchBoards, 180000); if(t.unref) t.unref(); } catch(e){}  // + la 3 min
   }
