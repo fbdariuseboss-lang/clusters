@@ -186,25 +186,35 @@ function startEngine(ctx){
   try { engine.setupDone = !!JSON.parse(require('fs').readFileSync(SETUPF,'utf8')).done; } catch(e){}
   engine.finishSetup=function(){ engine.setupDone=true; engine.setupRev++; try { require('fs').writeFileSync(SETUPF, JSON.stringify({ done:true })); } catch(e){ log.warn('setup: '+(e&&e.message||e)); } };
   try { engine.selectedId = (JSON.parse(fs.readFileSync(SEL,'utf8'))||{}).id || null; } catch(e){}
-  /* PROTECTIE LA CRASH-LOOP: cand alegi un bord scriem un marcaj; il stergem abia dupa 45 s de mers stabil.
-     Daca la pornire marcajul inca exista, aplicatia a cazut cu acel bord. A doua oara la rand -> pornim pe OFF
-     (altfel bordul ales cade la infinit si nu mai poti alege altul) si notam in raport ce bord a cazut. */
+  /* PROTECTIE LA CRASH-LOOP: cand alegi un bord scriem un marcaj; il stergem dupa 45 s de mers stabil sau la o oprire curata.
+     Daca la pornire marcajul inca exista, aplicatia s-a oprit cu acel bord -> il punem MEREU la loc.
+     Prima data la fel ca inainte (poate doar a adormit masina); a 2-a si a 3-a la rand intr-un mod mai sigur;
+     a 4-a la rand pornim pe OFF doar pentru acea pornire: alegerea ramane salvata si revine singura. */
   var ARM=SEL+'.arm', CRASHNOTE='', safeStart=false;
   /* MOD SIGUR in trepte, tinut minte PE BORD: 0 = normal; 1 = fara placa video (totul pe CPU); 2 = fara GPU + 5 FPS.
-     Se urca o treapta dupa fiecare cadere. Se reseteaza la versiune noua. */
-  var SAFEF=SEL+'.safe', APPVER='0.4.89', SAFE={ v:APPVER, b:{} };
-  try { var sj=JSON.parse(fs.readFileSync(SAFEF,'utf8')); if(sj && sj.v===APPVER && sj.b) SAFE=sj; } catch(e){}
+     Se urca o treapta dupa fiecare cadere. Se reseteaza la versiune noua. n = caderi la rand (se sterge dupa 45 s stabile). */
+  var SAFEF=SEL+'.safe', APPVER='?', SAFE;
+  try { APPVER=JSON.parse(fs.readFileSync(require('path').join(__dirname,'app.json'),'utf8')).version; } catch(e){}
+  SAFE={ v:APPVER, b:{}, n:{} };
+  try { var sj=JSON.parse(fs.readFileSync(SAFEF,'utf8')); if(sj && sj.v===APPVER && sj.b){ SAFE=sj; if(!SAFE.n) SAFE.n={}; } } catch(e){}
+  function saveSafe(){ try { fs.writeFileSync(SAFEF, JSON.stringify(SAFE)); } catch(e){} }
   function safeLvl(){ return (engine.selectedId && SAFE.b[engine.selectedId]) || 0; }
+  var armT=null;
+  function disarm(){ try { fs.unlinkSync(ARM); } catch(e){} }
+  function armSel(id){ if(armT){ clearTimeout(armT); armT=null; } if(!id){ disarm(); return; }
+    try { fs.writeFileSync(ARM, JSON.stringify({ id:id })); } catch(e){}
+    armT=setTimeout(function(){ armT=null; disarm(); if(SAFE.n[id]){ delete SAFE.n[id]; saveSafe(); } }, 45000); if(armT.unref) armT.unref(); }
   /* CUTIE NEAGRA: in fiecare secunda scriem memoria / blocajul / ce facea aplicatia (ultimele 15 s). Platforma omoara
      aplicatia fara sa ne mai dea voie sa scriem ceva, deci la urmatoarea pornire citim ce a ramas -> raportul arata de ce a cazut. */
   var BBF='/tmp/bmwcodari_bb.txt', BB=[], PREVBB=[];
   try { PREVBB=String(fs.readFileSync(BBF,'utf8')).split('\n').filter(function(x){ return x; }).slice(-15); } catch(e){}
-  try { if(fs.existsSync(ARM)){ var am=JSON.parse(fs.readFileSync(ARM,'utf8'))||{}; try { fs.unlinkSync(ARM); } catch(e){}
-      var lv=SAFE.b[am.id]||0;
-      if(lv>=2){ safeStart=true; CRASHNOTE='CADERE si in mod sigur 2 cu bordul "'+am.id+'" -> pornit pe OFF'; engine.selectedId=null; try { fs.writeFileSync(SEL, JSON.stringify({ id:null })); } catch(e){} }
-      else { SAFE.b[am.id]=lv+1; fs.writeFileSync(SAFEF, JSON.stringify(SAFE)); CRASHNOTE='CADERE cu bordul "'+am.id+'" in modul '+lv+' -> acum mod sigur '+(lv+1)+(lv?' (fara GPU, 5 FPS)':' (fara GPU)'); } } } catch(e){}
-  function armSel(id){ try { if(id){ fs.writeFileSync(ARM, JSON.stringify({ id:id, n:0 })); var t=setTimeout(function(){ try { fs.unlinkSync(ARM); } catch(e){} }, 45000); if(t.unref) t.unref(); } else { try { fs.unlinkSync(ARM); } catch(e){} } } catch(e){} }
-  var armT=null; if(engine.selectedId && !safeStart){ try { fs.writeFileSync(ARM, JSON.stringify({ id:engine.selectedId })); } catch(e){} armT=setTimeout(function(){ try { fs.unlinkSync(ARM); } catch(e){} }, 45000); if(armT.unref) armT.unref(); }
+  try { if(fs.existsSync(ARM)){ var am=JSON.parse(fs.readFileSync(ARM,'utf8'))||{}; disarm();
+      var lv=SAFE.b[am.id]||0, nr=(SAFE.n[am.id]||0)+1;
+      if(nr>=4){ safeStart=true; delete SAFE.n[am.id]; CRASHNOTE='CADERE de 4 ori la rand cu bordul "'+am.id+'" -> OFF doar la pornirea asta; revine la urmatoarea'; }
+      else { SAFE.n[am.id]=nr; if(nr>=2) SAFE.b[am.id]=Math.min(2,lv+1); var nl=SAFE.b[am.id]||0;
+        CRASHNOTE='CADERE cu bordul "'+am.id+'" in modul '+lv+' ('+nr+' la rand) -> il pun la loc'+(nl?' in modul sigur '+nl+(nl>1?' (fara GPU, 5 FPS)':' (fara GPU)'):''); }
+      saveSafe(); } } catch(e){ disarm(); }
+  if(engine.selectedId && !safeStart) armSel(engine.selectedId);
   /* PREVIEW: randeaza fiecare bord o data (cu valori demo) si tine imaginea in cache */
   /* Inainte: toate miniaturile se randau sincron (blocaj ~2s fiecare), 5.5MB fiecare, iar imaginile tuturor
      bordurilor ramaneau decodate in memorie. Acum: renderer separat, pe bucati, 480x180, apoi eliberate. */
@@ -704,9 +714,9 @@ function startEngine(ctx){
     var interval = Math.max(1, Math.round(1000/f));
     (function loop(){
       try { renderNow(); } catch(e){ try{ log.warn('loop: '+(e&&e.message||e)); }catch(_){}; }
-      /* cat se incarca un bord: pauza scurta intre bucati (bucla respira, dar incarcarea nu mai e legata de FPS) */
+      /* cat se incarca un bord: pauza foarte scurta intre bucati (bucla respira, dar incarcarea nu mai e legata de FPS) */
       var wait = (gpu && gpu.live && !engine.widgetPending) ? Math.max(interval, 100) : interval;
-      renderTimer = setTimeout(loop, (engine.preparing && engine.preparing()) ? 10 : wait);
+      renderTimer = setTimeout(loop, (engine.preparing && engine.preparing()) ? 2 : wait);
     })();
     DBG('FPS = ' + f + ' (bucla auto-ritmata)');
   }
@@ -1097,7 +1107,7 @@ function startEngine(ctx){
   // apelat din launcher (start) la tap pe un bord
   engine.setSelected = function(id){
     if(id && !engine.setupDone){ if(engine.ui) engine.ui.tab='boards'; engine.setupRev++; return; }
-    engine.selectedId = (id && id===engine.selectedId) ? null : (id||null);   // null sau re-tap pe activ = OFF
+    engine.selectedId = (id && id===engine.selectedId && !safeStart) ? null : (id||null);   // null sau re-tap pe activ = OFF
     safeStart=false; selAt=Date.now(); rssPeak=0; persistSel(); armSel(engine.selectedId); DBG('ales bord '+engine.selectedId+' mod sigur '+safeLvl());
     engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
     try { R.clearImageCache(); } catch(e){}   // bord schimbat -> elibereaza imaginile bordului vechi
