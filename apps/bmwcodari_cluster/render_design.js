@@ -204,6 +204,7 @@ module.exports = function (CanvasMod) {
         return;
       }
       if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
+    if(e.blink && sig.volan_blink) e.visible=false;   // martorul de volan galben / rosu palpaie
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
     (layer.bindings||[]).forEach(function(b){ var i0=bval(sig,b.inMin), i1=bval(sig,b.inMax); var span=(i1-i0)||1; var t=(signalBase(sig,b.signal)-i0)/span; if(b.clamp)t=clamp01(t);
       var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);

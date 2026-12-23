@@ -22,7 +22,7 @@ module.exports=function(deps){
   var on={}, X={};
   var bc={ last:null, seen:[], presses:0, at:0 };
   var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
-  var acc={ lim:0, state:0, mod:0, set:NaN, bars:NaN, raw:'nu a venit' };
+  var acc={ lim:0, state:0, mod:0, wheel:0, set:NaN, bars:NaN, raw:'nu a venit' };
   var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
@@ -53,6 +53,14 @@ module.exports=function(deps){
     return { kw:sp.pPct/100*full, nm:sp.tPct/100*sp.tNm };
   };
 
+  /* ---- volanul asistentului: 0 nimic, 1 gri, 2 verde, 3 galben (pune mana), 4 rosu (preia) ----
+     Numerele sunt cele din aplicatia prietenului (cu acordul lui); numele de pe masina inca nu le-am vazut. */
+  function wheelOf(w,hands){
+    var s=0;
+    if(typeof w==='number') s={ 1:1, 2:2, 4:3, 8:4 }[w]||0;
+    else if(typeof w==='string'){ var t=w.toUpperCase(); s=/OFF|NONE|INVALID/.test(t)?0:/RED|TOR/.test(t)?4:/YELLOW|HOR/.test(t)?3:/GREEN/.test(t)?2:/GR[AE]Y|STANDBY|INACTIVE|PASSIVE/.test(t)?1:/ACTIVE/.test(t)?2:1; }
+    return (s===1||s===2) && (hands===1||hands===true) ? 3 : s;
+  }
   /* ---- ACC / limitator: 0 oprit, 1 in asteptare, 2 activ ---- */
   function onAssist(v){
     acc.n=(acc.n||0)+1;
@@ -62,7 +70,8 @@ module.exports=function(deps){
     // viteza setata se ia si de la limitator (nu doar ACC), cat timp functia nu e oprita
     if(sym===undefined){ acc.raw='a venit fara ldmSym: '+Object.keys((v&&v.functionalLibraryData)||v||{}).slice(0,12).join(','); return; }
     var col=find(v,'ldmSymColor'), set=find(v,'cruiseCtrlSpeedHUD'), bars=find(v,'accBarsHUD');
-    acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC')+' statusLimiter='+find(v,'statusLimiter');
+    acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC')+' statusLimiter='+find(v,'statusLimiter')+' volan='+find(v,'steeringWheel')+' maini='+find(v,'ldmHandsSymbol');
+    acc.wheel=wheelOf(find(v,'steeringWheel'), find(v,'ldmHandsSymbol'));
     /* pe masina valorile vin ca NUME (LDM_SYM_ACC_ASSIST, LDM_ACTIVE, LDM_OFF); pe alte versiuni ca numere */
     var isAcc, isLim, on, full;
     /* limitatorul e "SLD" (7-12 ca numar); are si el variante _ASSIST / _AUTO, deci nu trebuie luat drept ACC */
@@ -232,7 +241,7 @@ module.exports=function(deps){
   X.all=function(){ for(var g in GROUPS) start(g); };
 
   /* ce foloseste bordul ales (fara imagini: sirurile lungi sunt sarite) */
-  var USES={ acc:/%acc|"signal":"acc/, cons:/%consum|consum|%electric_consum|%viteza_med%|%unit_consumption%/, gb:/temp_cutie|%gearbox_temp%/, erange:/km_electric|%electric_range%/, sli:/%speed_limit%|limita_viteza|depasire_limita/, media:/%song%|%melodie%|%artist%|%album%|%media_|"signal":"media_|"mediaCover":true/ };
+  var USES={ acc:/%acc|"signal":"acc|"signal":"volan"/, cons:/%consum|consum|%electric_consum|%viteza_med%|%unit_consumption%/, gb:/temp_cutie|%gearbox_temp%/, erange:/km_electric|%electric_range%/, sli:/%speed_limit%|limita_viteza|depasire_limita/, media:/%song%|%melodie%|%artist%|%album%|%media_|"signal":"media_|"mediaCover":true/ };
   X.need=function(design, widgets){
     if(widgets) start('bc');
     if(design){ start('hb'); start('sli'); start('acc'); }
@@ -243,7 +252,7 @@ module.exports=function(deps){
 
   X.fill=function(o){
     MEDIA.fill(o);
-    o.acc=acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
+    o.acc=acc.state; o.volan=acc.wheel; o.volan_blink=acc.wheel>=3 ? (Math.floor(Date.now()/500)&1) : 0; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
@@ -254,7 +263,7 @@ module.exports=function(deps){
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
     return o;
   };
-  X.key=function(s){ return [s.acc, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){

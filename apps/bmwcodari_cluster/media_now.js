@@ -29,7 +29,7 @@ module.exports=function(deps){
   var M={}, hmi={ title:'', artist:'', album:'' }, main={ title:'', artist:'' }, players={};
   var cover=null, coverN=0, asm=null, filePath=null, lastSong='';
   var seen={ meta:0, main:0, chunk:0, file:0, time:0, prog:0, ptime:0 }, why='-', hmiRaw='nu a venit', ptimeRaw='nu a venit';
-  var prog=null;   // { el, tot, at, moved } in secunde
+  var prog=null, gaps=[];   // prog = { el, min, tot, at, moved } in secunde; gaps = la cate secunde se schimba timpul
   /* doar numere si da/nu, pentru raport */
   function shape(v){ try { return JSON.stringify(v).replace(/"[^"]{24,}"/g,'".."').slice(0,140); } catch(e){ return typeof v; } }
   function num(x){ if(x && typeof x==='object' && typeof x.low==='number' && typeof x.high==='number') return x.high*4294967296+(x.low>>>0);   // intreg pe 64 de biti
@@ -41,8 +41,15 @@ module.exports=function(deps){
     seen.time++;
     var e=secs(el,tot), t=secs(tot,tot);
     if(!(t>0 && t<36000 && e>=0 && e<=t+1)){ prog=null; return false; }
-    var now=Date.now(), moved=prog ? (prog.raw!==e ? now : prog.moved) : 0;
-    prog={ el:Math.min(e,t), raw:e, tot:t, at:now, moved:moved }; return true;
+    var now=Date.now(), old=(prog && prog.tot===t) ? prog : null;
+    if(old && e===old.raw) return true;   // aceeasi valoare recitita (pauza): numaratoarea NU porneste din nou
+    var min=0;
+    if(old && e>old.raw){
+      var gap=(now-old.at)/1000, shown=elapsed();
+      if(gap<=6 && e-old.raw<=gap+2){ gaps.push(gap); if(gaps.length>3) gaps.shift(); }
+      if(shown>e && shown-e<=7) min=shown;   // nu dam inapoi pentru cateva secunde in plus (salt real inapoi = e < raw)
+    }
+    prog={ el:Math.min(e,t), raw:e, min:min, tot:t, at:now, moved:!!old }; return true;
   }
   function onProgress(v){
     seen.prog++; hmiRaw=shape(v);
@@ -53,10 +60,12 @@ module.exports=function(deps){
     if(has===false || has===0){ if(seen.hmiTime) prog=null; seen.hmiTime=false; return; }
     if(onTime(pick(v,'elapsed'), tot)) seen.hmiTime=true;
   }
-  /* intre doua citiri timpul merge mai departe, cat timp piesa chiar inainta */
+  /* intre doua citiri timpul merge mai departe doar putin peste ritmul in care vin schimbarile: pe pauza nu vine nimic
+     nou, deci se opreste in cel mult cateva secunde si ramane acolo */
   function elapsed(){
-    var now=Date.now(), run=(now-prog.moved<12000) ? Math.min(12, (now-prog.at)/1000) : 0;
-    return Math.min(prog.tot, prog.el+run);
+    var step=gaps.length ? Math.max.apply(null,gaps) : 5;
+    var run=prog.moved ? Math.min(Math.max(1,Math.min(5,step))+0.5, (Date.now()-prog.at)/1000) : 0;
+    return Math.min(prog.tot, Math.max(prog.min, prog.el+run));
   }
 
   function song(){ return hmi.title || main.title; }
