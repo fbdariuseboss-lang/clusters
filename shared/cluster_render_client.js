@@ -198,6 +198,7 @@ class ClusterRender extends EventEmitter {
         this.fpsCap = 0;        /* another app's others_fps holding this one's videos (fps_cap); 0: none */
         this.fpsCapApp = '';
         this.hostLayers = false;
+        this.hostHide = false;
         this.layerHosts = new Map();   /* hosts from this app's layers: hosted target -> { into, msg } */
     }
 
@@ -322,6 +323,7 @@ class ClusterRender extends EventEmitter {
             this.renderState = ev.render_state === 1;   /* takes blend factors, depth_func, color_mask */
             this.samplers = ev.samplers === 1;   /* takes mipmapped sampling, mirror, wrap_u/v, anisotropy */
             this.hostLayers = ev.host_layers === 1;   /* takes a host from layers (host('panel', ...)) */
+            this.hostHide = ev.host_hide === 1;       /* takes a host's hide */
             this.canvases = ev.canvas === 1;   /* takes canvases and layers drawn in them */
             this.curves = ev.curves === 1;   /* takes interp ease_in, ease_out, ease_in_out, smooth */
             this.nodes = ev.nodes === 1;   /* takes pivot parts and parents */
@@ -732,6 +734,7 @@ class ClusterRender extends EventEmitter {
         m.w = opts.w;
         m.h = opts.h;
         m.shown = flag(opts.shown !== false);
+        if (opts.hide) m.hide = 1;   /* with shown 0: the picture is hosted and shown nowhere (PROTOCOL.md "Hidden") */
         /* the part: all four with src_w and src_h, else none (all of it), as the C++ client */
         if (opts.src_w && opts.src_h) {
             m.src_x = opts.src_x || 0;

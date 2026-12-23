@@ -58,7 +58,7 @@ module.exports = function (CanvasMod) {
     '%torque%':'%cuplu%','%torque_max%':'%cuplu_max%','%power_max%':'%putere_max%',
     '%max_power%':'%putere_max%','%max_torque%':'%cuplu_max%',
     '%battery_percent%':'%procent_baterie%','%battery_kw%':'%kw_baterie%','%consumption%':'%consum%','%consumption_type%':'%consum_tip%','%consumption_avg%':'%consum_tip_valoare%','%street_name%':'%nume_strada%','%vehicle_traction%':'%tractiune%','%traction%':'%tractiune%',
-    '%song%':'%melodie%','%gearbox_temp%':'%temp_cutie%','%acc%':'%acc_stare%','%acc_speed%':'%acc_viteza%','%acc_distance%':'%acc_distanta%','%electric_range%':'%km_electric%','%unit_consumption%':'%u_consum%','%speed_avg%':'%viteza_med%','%electric_consumption%':'%consum_el%','%electric_consumption_avg%':'%consum_el_med%','%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
+    '%song%':'%melodie%','%gearbox_temp%':'%temp_cutie%','%acc%':'%acc_stare%','%acc_mode%':'%acc_mod%','%acc_speed%':'%acc_viteza%','%acc_distance%':'%acc_distanta%','%electric_range%':'%km_electric%','%unit_consumption%':'%u_consum%','%speed_avg%':'%viteza_med%','%electric_consumption%':'%consum_el%','%electric_consumption_avg%':'%consum_el_med%','%tyre_fl%':'%presiune_fl%','%tyre_fr%':'%presiune_fr%','%tyre_rl%':'%presiune_rl%','%tyre_rr%':'%presiune_rr%','%tyre_temp_fl%':'%temp_roata_fl%','%tyre_temp_fr%':'%temp_roata_fr%','%tyre_temp_rl%':'%temp_roata_rl%','%tyre_temp_rr%':'%temp_roata_rr%','%unit_pressure%':'%u_presiune%' };
   function mmss(x){ if(!isFinite(x)||x<0) return '--:--'; var m=Math.floor(x/60), s=Math.floor(x%60); return m+':'+(s<10?'0':'')+s; }
   function token(sig,t){
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
@@ -96,6 +96,7 @@ module.exports = function (CanvasMod) {
       case '%temp_roata_rr%': return isFinite(sig.temp_roata_rr) ? String(Math.round(cTemp(sig.temp_roata_rr,u.temp))) : '--';
       case '%temp_cutie%': return isFinite(sig.temp_cutie) ? String(Math.round(cTemp(sig.temp_cutie,u.temp))) : '--';
       case '%acc_stare%': return sig.acc>0 ? 'ACC' : '';
+      case '%acc_mod%': return sig.acc_mod===2 ? 'ASSIST' : sig.acc_mod===1 ? 'ACC' : '';
       case '%acc_viteza%': return isFinite(sig.acc_viteza) ? String(sig.acc_viteza) : '--';
       case '%acc_distanta%': return isFinite(sig.acc_distanta) ? String(sig.acc_distanta) : '--';
       case '%km_electric%': return isFinite(sig.km_electric) ? String(Math.round(cDist(sig.km_electric,u.dist))) : '--';
@@ -123,9 +124,9 @@ module.exports = function (CanvasMod) {
     '%viteza%','%turatie%','%temp_apa%','%temp_ext%','%temperatura_afara%','%combustibil%','%treapta%','%treapta_manual%','%treapta_cutie%','%cuplu%','%cuplu_max%','%putere%','%putere_max%','%km%','%procent_baterie%','%kw_baterie%','%consum%','%consum_tip%','%consum_tip_valoare%','%mod_condus%','%nume_strada%','%tractiune%','%ora%','%u_viteza%','%u_temp%','%u_putere%','%u_dist%'];
   TOKENS.push('%max_power%','%max_torque%','%battery_percent%','%battery_kw%','%consumption%','%consumption_type%','%consumption_avg%','%street_name%','%vehicle_traction%','%traction%');
   TOKENS.push('%presiune_fl%','%presiune_fr%','%presiune_rl%','%presiune_rr%','%temp_roata_fl%','%temp_roata_fr%','%temp_roata_rl%','%temp_roata_rr%','%u_presiune%','%tyre_fl%','%tyre_fr%','%tyre_rl%','%tyre_rr%','%tyre_temp_fl%','%tyre_temp_fr%','%tyre_temp_rl%','%tyre_temp_rr%','%unit_pressure%');
-  ['gearbox_temp','acc','acc_speed','acc_distance','electric_range','unit_consumption','speed_avg','electric_consumption','electric_consumption_avg','temp_cutie','acc_stare','acc_viteza','acc_distanta','km_electric','u_consum','viteza_med','consum_el','consum_el_med','song','melodie','artist','album','media_timeelapsed','media_timetotal','media_timeleft','speed_limit'].forEach(function(n){ TOKENS.push('%'+n+'%'); });
+  ['gearbox_temp','acc','acc_speed','acc_distance','electric_range','unit_consumption','speed_avg','electric_consumption','electric_consumption_avg','temp_cutie','acc_stare','acc_mode','acc_mod','acc_viteza','acc_distanta','km_electric','u_consum','viteza_med','consum_el','consum_el_med','song','melodie','artist','album','media_timeelapsed','media_timetotal','media_timeleft','speed_limit'].forEach(function(n){ TOKENS.push('%'+n+'%'); });
   /* Semnal min/max la animatii: numar SAU placeholder in unitati de baza, ex. "%power_max%" (kW), "%torque_max%" (Nm), cu optional *0.8 sau /2 */
-  var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km','%temp_cutie%':'temp_cutie','%acc_viteza%':'acc_viteza','%km_electric%':'km_electric'};
+  var BNAME={'%putere_max%':'putere_max','%cuplu_max%':'cuplu_max','%cuplu%':'cuplu','%putere%':'putere','%viteza%':'viteza','%turatie%':'turatie','%temp_apa%':'temp_apa','%temp_ext%':'temp_ext','%combustibil%':'combustibil','%km%':'km','%temp_cutie%':'temp_cutie','%acc_viteza%':'acc_viteza','%acc_mod%':'acc_mod','%km_electric%':'km_electric'};
   function bval(sig,v){
     if(typeof v==='number') return v; if(v==null) return 0;
     var m=/^\s*(%\w+%)\s*(?:([*\/])\s*(-?[\d.]+))?\s*$/.exec(String(v));
@@ -208,6 +209,7 @@ module.exports = function (CanvasMod) {
       var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);
       if(b.prop==='rotation')rot+=o; else if(b.prop==='x')dx+=o; else if(b.prop==='y')dy+=o;
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
+    if(e.type==='mbar' && e.signal==='acc_viteza' && !(sig.acc_viteza>0)) e.visible=false;   // marcajul vitezei setate: nimic cand nu e setata
     e._op=clamp01(op)*(layer._sa==null?1:layer._sa); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
     if(e.attachTo && _bars[e.attachTo] && _bars[e.attachTo]!==layer){
       var be=effective(sig,_bars[e.attachTo]), bg=mbarGeom(be), ty=mbarTip(sig,be,bg), bst=mbarStyle(be);
@@ -515,6 +517,8 @@ module.exports = function (CanvasMod) {
     g=g||mbarGeom(e);
     var sc=(e.scale&&e.scale.length>1?e.scale:[[0,1],[100,0]]).map(function(q){ return [bval(sig,q[0]),q[1]]; }).sort(function(p,q){ return p[0]-q[0]; });   // valorile scalei pot fi numere sau placeholdere (ex. %power_max%*0.8)
     var v=signalBase(sig,e.signal||'viteza'), i=0, ny;
+    if(!isFinite(v)) v=0;
+    if(e.signal==='acc_viteza' && sig.units && sig.units.speed==='mph') v*=1.609344;   // viteza setata vine in unitatea masinii, scala e in km/h
     if(e.orient==='h' && !(e.scale&&e.scale.length>1)) sc=[[0,0],[100,1]];
     if(v<=sc[0][0]) ny=sc[0][1];
     else if(v>=sc[sc.length-1][0]) ny=sc[sc.length-1][1];
@@ -768,7 +772,6 @@ module.exports = function (CanvasMod) {
   /* HARTA: forma ei este cea din Configurator (dreptunghi cu colturi rotunjite, margini netede).
      Live -> gaura transparenta de aceeasi forma (cluster-render gazduieste harta telefonului SUB panoul nostru).
      Pana vine harta -> fond negru opac + placeholderul, ca sa NU se vada navigatia originala BMW. */
-  var MAP_PH='data:image/png;base64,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';
   /* forma desenata liber (e.points, 0..1 in cutia hartii): acoperirea fiecarui pixel, cu margini netede; tinuta minte */
   var _poly={ key:'', m:null };
   function polyMask(pts, x, y, w, h){
@@ -811,25 +814,14 @@ module.exports = function (CanvasMod) {
   /* mask = alfa (RGBA) a stratului de baza cand harta e ea insasi clipping mask peste o forma */
   function drawMap(cv,e,sig,mask){
     var op=(e._op!=null?e._op:1), sh=mapShape(e), bx=clipBox(cv,sh.x,sh.y,sh.w,sh.h), d=cv.d, W=cv.w, x, y, i, c;
-    var live=!!(sig && sig._mapLive), ph=null, k=0, pw=0, phh=0, px0=0, py0=0;
-    if(!live){
-      var im=decodePNG(MAP_PH); if(im) ph=fullImage(im);
-      if(ph){ k=Math.min(1, sh.w*0.7/ph.w, sh.h*0.7/ph.h); pw=ph.w*k; phh=ph.h*k; px0=sh.x+(sh.w-pw)/2; py0=sh.y+(sh.h-phh)/2; }
-    }
+    var live=!!(sig && sig._mapLive);
     for(y=bx.y0;y<bx.y1;y++){ for(x=bx.x0;x<bx.x1;x++){
       c=sh.cov(x,y); i=(y*W+x)*4; if(mask) c*=mask[i+3]/255;
       if(c<=0) continue;
       if(live){ d[i+3]=d[i+3]*(1-c); continue; }
       over(d,i,0,(sig&&sig._editorGreen)?177:0,(sig&&sig._editorGreen)?64:0,c*op);   // verde doar in Configurator
-      if(ph){ var u=(x+0.5-px0)/k-0.5, v=(y+0.5-py0)/k-0.5;
-        if(u>-1 && v>-1 && u<ph.w && v<ph.h){
-          var u0=Math.floor(u), v0=Math.floor(v), fu=u-u0, fv=v-v0, R0=0, G0=0, B0=0, A0=0;
-          for(var q=0;q<4;q++){ var sx=u0+(q&1), sy=v0+(q>>1), wt=((q&1)?fu:1-fu)*((q>>1)?fv:1-fv);
-            if(sx<0||sy<0||sx>=ph.w||sy>=ph.h) continue;
-            var j=(sy*ph.w+sx)*4, a=ph.data[j+3]*wt; R0+=ph.data[j]*a; G0+=ph.data[j+1]*a; B0+=ph.data[j+2]*a; A0+=a; }
-          if(A0>0) over(d,i,R0/A0,G0/A0,B0/A0,(A0/255)*c*op);
-        } }
     } }
+    if(!live) cv.text('Loading maps ..', sh.x+sh.w/2, sh.y+sh.h/2+7, 20, [150,156,166,Math.round(op*255)], {literal:true, align:'center', font:'label'});
     // numele strazii (din nav BMW) peste harta, daca e disponibil
     var nm=(sig&&sig.nume_strada)||''; if(nm && !mask){
       cv.roundRect(sh.x+10,sh.y+sh.h-40,Math.min(sh.w-20, nm.length*12+24),30, [8,12,18,Math.round(op*200)]);
@@ -1239,7 +1231,7 @@ module.exports = function (CanvasMod) {
     for(k=0;k<=8+w;k++){
       var f=k<=8 ? k/8 : 0.6;
       s={}; for(key in sig) s[key]=sig[key];
-      s.viteza=f*330; s.turatie=f*8000; s.temp_apa=-20+f*160; s.temp_ext=-30+f*75; s.temp_cutie=f*150; s.combustibil=f*100; s.km=Math.round(f*999);
+      s.viteza=f*330; s.acc_viteza=f*330; s.turatie=f*8000; s.temp_apa=-20+f*160; s.temp_ext=-30+f*75; s.temp_cutie=f*150; s.combustibil=f*100; s.km=Math.round(f*999);
       s.cuplu=f*(sig.cuplu_max||800); s.putere=f*(sig.putere_max||300); s.treapta=s.treapta_cutie=Math.round(f*8); s.mod_condus=k<=8?k:(sig.mod_condus||0); s.widget=k<=8?(sig.widget||0):k-8;
       applyWidgets(design, s.widget); applyShift(design, s); applyNotif(design, s);
       var b=unitBBox(cv, s, unit); if(!b) continue;
@@ -1374,6 +1366,35 @@ module.exports = function (CanvasMod) {
     var pd=mbarPad(s), sw=s.shd?s.shdw:0, y0=Math.min(t0,t1)-m-pd.y-sw, y1=Math.max(t0,t1)+m+s.glow+pd.y+sw, sp=mbarSpan(g,y0,y1);
     return { x0:sp[0]-pd.x-2, y0:y0, x1:sp[1]+pd.x+2, y1:y1 };
   }
+  /* DOAR CE S-A SCHIMBAT: o zona mare redesenata (ex. la schimbarea widgetului) e de multe ori neschimbata pe portiuni.
+     Compara cu pixelii de dinainte (deci cu ce e deja pe bord) si intoarce dreptunghiurile care chiar difera, cel mult maxN
+     (peste 16 adunate in client s-ar trimite TOT cadrul). */
+  var TRIM_MIN=40000, TRIM_BAND=16, TRIM_CELL=64;
+  function keepRegion(cv, st, x0, y0, x1, y1){
+    var w=(x1-x0)*4, need=w*(y1-y0);
+    if(!st._old || st._old.length<need) st._old=new Uint8Array(Math.max(need, 1048576));
+    for(var y=y0;y<y1;y++){ var p=(y*cv.w+x0)*4; st._old.set(cv.d.subarray(p, p+w), (y-y0)*w); }
+    return st._old;
+  }
+  function changedRects(cv, old, x0, y0, x1, y1, maxN){
+    var now=new Uint32Array(cv.d.buffer, cv.d.byteOffset, cv.w*cv.h), was=new Uint32Array(old.buffer, old.byteOffset, (x1-x0)*(y1-y0));
+    var rw=x1-x0, found=[], open={};
+    for(var by=y0;by<y1;by+=TRIM_BAND){
+      var be=Math.min(y1, by+TRIM_BAND), runs=[], run=null;
+      for(var cx=x0;cx<x1;cx+=TRIM_CELL){
+        var ce=Math.min(x1, cx+TRIM_CELL), ch=false;
+        for(var y=by;y<be && !ch;y++){ var a=y*cv.w, b=(y-y0)*rw-x0; for(var x=cx;x<ce;x++){ if(now[a+x]!==was[b+x]){ ch=true; break; } } }
+        if(!ch){ run=null; continue; }
+        if(run) run.x1=ce; else { run={ x0:cx, y0:by, x1:ce, y1:be }; runs.push(run); }
+      }
+      var next={};
+      for(var i=0;i<runs.length;i++){ var r=runs[i], k=r.x0+':'+r.x1, o=open[k];
+        if(o){ o.y1=r.y1; next[k]=o; } else { found.push(r); next[k]=r; } }
+      open=next;
+    }
+    if(found.length>1) mergeRects(found, maxN, 0);
+    return found;
+  }
   function renderIncremental(cv, design, sig, st){
     applyWidgets(design, sig&&sig.widget); applyShift(design, sig); applyNotif(design, sig);
     var bg=(design&&design.background)||'#000000';
@@ -1449,6 +1470,7 @@ module.exports = function (CanvasMod) {
     var useBg = st.staticCache && st.bg;
     var rects=[];
     for(var i2=0;i2<out.length;i2++){ var D2=out[i2];
+      var old=(D2.x1-D2.x0)*(D2.y1-D2.y0)>=TRIM_MIN ? keepRegion(cv, st, D2.x0, D2.y0, D2.x1, D2.y1) : null;
       cv.clip(D2.x0, D2.y0, D2.x1, D2.y1);
       if(useBg){
         // fundalul static e gata compus -> doar il copiem, apoi desenam DOAR unitatile dinamice
@@ -1461,7 +1483,8 @@ module.exports = function (CanvasMod) {
           if(bb2 && bb2.x1>D2.x0 && bb2.x0<D2.x1 && bb2.y1>D2.y0 && bb2.y0<D2.y1) drawUnit(cv, sig, units[m2]); }
       }
       maskRegion(cv, design, D2.x0, D2.y0, D2.x1, D2.y1);   // mastile raman transparente si dupa recompunere
-      rects.push({ x:D2.x0, y:D2.y0, w:D2.x1-D2.x0, h:D2.y1-D2.y0 });
+      var parts=old ? changedRects(cv, old, D2.x0, D2.y0, D2.x1, D2.y1, Math.max(1, Math.floor(8/out.length))) : [D2];
+      for(var pi=0;pi<parts.length;pi++){ var P=parts[pi]; rects.push({ x:P.x0, y:P.y0, w:P.x1-P.x0, h:P.y1-P.y0 }); }
     }
     cv.unclip();
     return { full:false, rects:rects };

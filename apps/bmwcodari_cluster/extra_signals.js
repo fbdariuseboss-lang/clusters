@@ -22,7 +22,7 @@ module.exports=function(deps){
   var on={}, X={};
   var bc={ last:null, seen:[], presses:0, at:0 };
   var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
-  var acc={ state:0, set:NaN, bars:NaN, raw:'nu a venit' };
+  var acc={ state:0, mod:0, set:NaN, bars:NaN, raw:'nu a venit' };
   var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
@@ -57,12 +57,19 @@ module.exports=function(deps){
   function onAssist(v){
     acc.n=(acc.n||0)+1;
     var sym=find(v,'ldmSym');
+    // viteza setata se ia si de la limitator (nu doar ACC), cat timp functia nu e oprita
     if(sym===undefined){ acc.raw='a venit fara ldmSym: '+Object.keys((v&&v.functionalLibraryData)||v||{}).slice(0,12).join(','); return; }
     var col=find(v,'ldmSymColor'), set=find(v,'cruiseCtrlSpeedHUD'), bars=find(v,'accBarsHUD');
     acc.raw='sym='+sym+' col='+col+' set='+set+' bars='+bars+' symACC='+find(v,'symbolACC');
-    var isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69);   // DCC / ACC / asistent de condus (fara limitator)
-    acc.state=!isAcc ? 0 : (col===1||col===2||col===4) ? 2 : col===3 ? 1 : 0;
-    acc.set=acc.state && num(set) && set>=1 && set<=330 ? set : NaN;
+    /* pe masina valorile vin ca NUME (LDM_SYM_ACC_ASSIST, LDM_ACTIVE, LDM_OFF); pe alte versiuni ca numere */
+    var isAcc, on, full;
+    if(typeof sym==='string'){ isAcc=/ACC|ASSIST|DCC/i.test(sym) && !/LIM/i.test(sym); full=/ASSIST_ASSIST/i.test(sym); }
+    else { isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69); full=false; }   // DCC / ACC / asistent de condus (fara limitator)
+    if(typeof col==='string') on=/OFF|NONE|INVALID/i.test(col) ? 0 : /INACTIVE|STANDBY|PASSIVE|INTERRUPT/i.test(col) ? 1 : /ACTIVE|OVERRIDE/i.test(col) ? 2 : 1;
+    else on=(col===1||col===2||col===4) ? 2 : col===3 ? 1 : 0;
+    acc.state=isAcc ? on : 0;
+    acc.mod=!acc.state ? 0 : full ? 2 : 1;   // 1 = doar distanta, 2 = cu asistentul de directie
+    acc.set=on && num(set) && set>=1 && set<=330 ? set : NaN;
     acc.bars=acc.state && num(bars) && bars>=1 && bars<=4 ? bars : NaN;
   }
 
@@ -160,7 +167,7 @@ module.exports=function(deps){
 
   X.fill=function(o){
     MEDIA.fill(o);
-    o.acc=acc.state; o.acc_viteza=acc.set; o.acc_distanta=acc.bars;
+    o.acc=acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
@@ -171,7 +178,7 @@ module.exports=function(deps){
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
     return o;
   };
-  X.key=function(s){ return [s.acc, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.acc, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){
@@ -181,7 +188,7 @@ module.exports=function(deps){
       'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
       'NOU FRANA acum: '+hb.raw,
       'NOU FRANA schimbari: '+(hb.seen.map(function(x){ return x.t+' '+x.v; }).join(' | ')||'niciuna'),
-      'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
+      'NOU ACC: citiri='+(acc.n||0)+' stare='+acc.state+' mod='+acc.mod+' setat='+f(acc.set)+' distanta='+f(acc.bars)+' | '+acc.raw,
       'NOU PUTERE sport: '+(s?Math.round(s.kw*1.35962)+'CP '+Math.round(s.nm)+'Nm':'-')+' | cadran '+sp.pKw+'/'+sp.tNm+' % '+sp.pPct+'/'+sp.tPct,
       'NOU PUTERE brut: '+sp.raw+' | scala '+sp.rawS,
       'NOU ULEI CUTIE: '+f(gbTemp())+' C | semnal='+f(gb.basic===null?NaN:gb.basic)+(gb.basicOk?' (se schimba)':' (inca neschimbat)')+' diagnoza='+(gb.uds===null?gb.why:gb.uds),

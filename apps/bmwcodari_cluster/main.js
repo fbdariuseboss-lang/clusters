@@ -907,13 +907,9 @@ function startEngine(ctx){
     L.push('=== DATE MASINA (START CITIRE = inregistrezi un buton)');
     L.push(engine.motorText()); L.push(engine.batteryText());
     L.push('HIB mod condus: brut='+(ext.fesRaw||'nu a venit')+' idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
-    engine.tyreLines().forEach(function(x){ L.push(x); });
-    engine.torqueLines().forEach(function(x){ L.push(x); });
-    L.push('FUEL: litri='+(ext.fuelL==null?'-':ext.fuelL)+' | autonomie='+(ext.rangeKm==null?'-':ext.rangeKm)+'km | tractiune setata='+(function(){ try { return ctx.settings.get('vehicle_traction'); } catch(e){ return '?'; } })());
-    X.lines().forEach(function(x){ L.push(x); });
+    // liniile confirmate pe masina (roti, cuplu, combustibil, BC, putere, consum, media) nu mai apar aici; citirea lor ramane
+    X.lines().forEach(function(x){ if(!/^NOU (BC|PUTERE|CONSUM|MEDIA)\b/.test(x)) L.push(x); });
     if(CarProbe) CarProbe.lines().forEach(function(x){ L.push(x); });
-    if(ext.rawRange) L.push('KombiIF brut: '+ext.rawRange);
-    (engine.bcCandidates||[]).slice(0,20).forEach(function(x){ L.push('  BC? '+x); });
     return L;
   };
   engine.crashLines=function(){ return CRASHPAGE ? ['=== ULTIMA OPRIRE CU BORD ACTIV (vazuta la '+CRASHPAGE.at.slice(11)+')'].concat(CRASHPAGE.lines) : ['=== Nu am inregistrat nicio cadere pana acum.']; };
@@ -1072,13 +1068,27 @@ function startEngine(ctx){
   }, 100);
   if(lagT.unref) lagT.unref();
 
+  /* WAZE mai rar: cat scena noastra e pe "panel", cluster-render tine video-urile celorlalti (harta Waze) la others_fps cadre/s
+     (0.8.0+; waze-on-cluster 0.12.0+ le si FACE in ritmul asta). Harta ascunsa -> 15 (mai jos nu coboara; de oprit nu se poate
+     din afara lui Waze), harta in widget -> 20. */
+  var wazeHeld=0, mapHidden=false;
+  function wazeHold(shown){
+    if(!cr || !cr.ready || !cr.othersFps || !layer) return;
+    var fps=shown ? 20 : 15;
+    if(fps===wazeHeld) return;
+    try { cr.set(layer, { others_fps:fps }); wazeHeld=fps; DBG('waze: cel mult '+fps+' cadre/s ('+(shown?'harta in widget':'harta nu e in widget')+')'); }
+    catch(e){ log.warn('others_fps: '+(e&&e.message||e)); }
+  }
   function rehostMap(force){
     if(!waze || !cr) return;
     var mr=null; try { if(engine.curDesign) mr=R.mapRect(engine.curDesign, buildSig({demo:false})); } catch(e){}
     try { waze.want(!!mr); } catch(e){}
+    wazeHold(!!mr);
     if(cr.ready && cr.hostLayers){
       try {
-        if(mr){ if(force && mapHosted && cr.unhost) { try { cr.unhost('map'); } catch(e){} } cr.host('panel', { target:'map', x:mr.x, y:mr.y, w:mr.w, h:mr.h }); mapHosted=true; }
+        if(mr){ if(force && mapHosted && cr.unhost) { try { cr.unhost('map'); } catch(e){} } cr.host('panel', { target:'map', x:mr.x, y:mr.y, w:mr.w, h:mr.h }); mapHosted=true; mapHidden=false; }
+        /* harta nu e in widget: o "gazduim ascunsa" -> Waze nu mai deseneaza nimic (cam 1 cadru/s), in loc sa o deseneze sub bordul nostru */
+        else if(cr.hostHide){ cr.host('panel', { target:'map', x:600, y:120, w:720, h:480, shown:false, hide:true }); mapHosted=false; if(!mapHidden){ mapHidden=true; DBG('waze: harta ascunsa (Waze face cam 1 cadru/s)'); } }
         else if(mapHosted){ if(cr.unhost) cr.unhost('map'); mapHosted=false; }
       } catch(e){ log.warn('host: '+(e&&e.message||e)); }
     }
@@ -1244,6 +1254,7 @@ function startEngine(ctx){
       engine.torqueLines().forEach(function(x){ L.push(x); });
       L.push('mod condus: idx='+sig.mod_condus+' driveFes='+ext.driveFes+' driveM='+ext.driveM+' fesWorks='+ext.fesWorks);
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
+      try { L.push('waze limita: '+(cr&&cr.othersFps ? (wazeHeld||'-')+' cadre/s cerute' : 'cluster-render nu stie others_fps')+' | harta ascunsa (1 cadru/s): '+(cr&&cr.hostHide ? (mapHidden?'da':'nu, e in widget') : 'cluster-render de pe masina nu stie host_hide')); } catch(e){}
       try { var wi=waze&&waze.info?waze.info():null; L.push('waze: hosted='+mapHosted+' up='+(waze?waze.up:'-')+' stare='+(waze&&waze.st?waze.st.state+'/'+waze.st.target:'-')+' host='+(waze&&waze.host?waze.host.state+(waze.host.reason?'('+waze.host.reason+')':''):'-')+(wi?' | '+wi.text:'')); } catch(e){}
       L.push('widgeturi: '+engine.widgetCount()+' grupuri, stare='+(engine.widgetIdx?engine.widgetIdx+'/'+engine.widgetCount():'fara widget')+', apasari='+(engine.widgetPresses||0)+(engine.curDesign&&engine.widgetCount()?' ['+R.widgetInfo(engine.curDesign).join(' | ')+']':'')+' | BC candidati: '+(engine.bcCandidates||[]).length);
       L.push(engine.catInfo||'catalog: inca necitit (20s dupa pornire)');
@@ -1386,6 +1397,7 @@ function startEngine(ctx){
       try {
         // o SINGURA data: la reconectare clientul isi reface singur straturile (altfel +11MB la fiecare reconectare)
         if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H });
+        wazeHeld=0; mapHidden=false;
         engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
         if(waze){ waze.hosting(cr.hostLayers===true); rehostMap(); }

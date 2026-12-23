@@ -103,6 +103,71 @@ function paint(dirs, coding) {
   lines.push('NOU MASINA: vopsea: ' + (seen.length ? seen.join(', ') : 'tabelul nu e unde il caut') + ' | cod culoare=' + code);
 }
 
+/* cautare pe disc: folderul kombi_model si tabelul de vopsea, oriunde ar fi. Doar citire, in portii mici (ca sa nu
+   incarce procesorul), cu limite: cel mult 30000 de foldere, 9 niveluri, 90 de secunde. */
+var ROOTS = ['/mnt', '/opt', '/var/opt', '/usr/share'];
+/* ce model e masina (ex. G02, F98): doar coduri de serie de 3 caractere, nimic altceva din fisiere (fara VIN) */
+var SERIES = /(?:^|[^A-Za-z0-9])([FGU]\d{2})(?![A-Za-z0-9])/g;
+function codes(text, into) { var m; SERIES.lastIndex = 0; while ((m = SERIES.exec(text))) if (into.indexOf(m[1]) < 0 && into.length < 8) into.push(m[1]); return into; }
+function modelLine(o) {
+  var coding = [], procs = [];
+  try { coding = codes(fs.readFileSync(o.coding || '/dev/shm/rawcodingdata').slice(0, 262144).toString('latin1'), []); } catch (e) {}
+  try {
+    var proc = o.proc || '/proc';
+    fs.readdirSync(proc).forEach(function (pid) {
+      if (!/^\d+$/.test(pid)) return;
+      try { var c = String(fs.readFileSync(proc + '/' + pid + '/cmdline')).slice(0, 2000), m = /kombi_model\/([^\/\0 ]+)|(?:series|baureihe|carline)[=_ :-]+([FGU]\d{2})/i.exec(c); if (m) codes(' ' + (m[1] || m[2]).toUpperCase(), procs); } catch (e) {}
+    });
+  } catch (e) {}
+  lines.push('NOU MODEL: din codare: ' + (coding.join(' ') || '-') + ' | din procese: ' + (procs.join(' ') || '-'));
+}
+
+function diskSearch(o, done) {
+  var queue = (o.roots || ROOTS).map(function (r) { return { p: r, d: 0 }; }), seen = 0, t0 = Date.now(), models = [], paintDir = null, denied = [], over = '';
+  function step() {
+    for (var n = 0; n < 25 && queue.length; n++) {
+      if (seen >= 30000 || Date.now() - t0 > 90000) { over = ' (oprita la limita)'; queue.length = 0; break; }
+      var it = queue.shift(), names;
+      try { names = fs.readdirSync(it.p); }
+      catch (e) { if ((e.code === 'EACCES' || e.code === 'EPERM') && denied.length < 40) denied.push(it.p); continue; }
+      seen++;
+      for (var i = 0; i < names.length; i++) {
+        var x = names[i], full = it.p + '/' + x;
+        if (x === 'kombi_model') { if (models.indexOf(full) < 0) models.push(full); continue; }
+        if (x === 'VEHICLE_CARPAINT_colorregistry.pbc') { paintDir = paintDir || it.p; continue; }
+        if (/\.[A-Za-z0-9]{1,8}$/.test(x) || it.d >= 9) continue;           // are extensie: e fisier, nu intram
+        queue.push({ p: full, d: it.d + 1 });
+      }
+    }
+    if (queue.length) setTimeout(step, 15); else finish();
+  }
+  function finish() {
+    try {
+      lines.push('NOU DISC: ' + seen + ' foldere cautate in ' + Math.round((Date.now() - t0) / 1000) + 's' + over + ' | kombi_model=' + (models.length ? models.length : 'negasit'));
+      modelLine(o);
+      var hmi = denied.filter(function (p) { return /hmi|dataro|bmw/i.test(p); });
+      if (denied.length) lines.push('NOU DISC: fara acces la ' + denied.length + ' foldere, ex: ' + (hmi.length ? hmi : denied).slice(0, 2).join(' , '));
+      if (paintDir) { lines.push('NOU DISC: tabelul de vopsea e in ' + paintDir); paint([paintDir], o.coding || '/dev/shm/rawcodingdata'); }
+      models.slice(0, 2).forEach(function (dir) { listModels(dir); });
+    } catch (e) { lines.push('NOU DISC: ' + (e.code || e.message)); }
+    if (done) done();
+  }
+  step();
+}
+function ls(p) { try { return fs.readdirSync(p); } catch (e) { lines.push('NOU DISC: ' + p + ': ' + (e.code || e.message)); return []; } }
+function listModels(dir) {
+  var series = ls(dir);
+  lines.push('NOU DISC: ' + dir + ' -> ' + (series.join(' ') || 'gol').slice(0, 160));
+  var mine = series.filter(function (x) { return /^(F98|G02)/i.test(x); });   // X4 M / X4
+  if (!mine.length && series.length === 1) mine = series;
+  mine.slice(0, 2).forEach(function (s) {
+    var files = ls(dir + '/' + s);
+    lines.push('NOU DISC: ' + s + ': ' + files.length + ' fisiere: ' + files.slice(0, 8).join(' ').slice(0, 150));
+    var pick = files.filter(function (x) { return /\.(zip|ramres)$/i.test(x); })[0];
+    if (pick) { try { probeFile(dir + '/' + s + '/' + pick); } catch (e) { lines.push('NOU MASINA: ' + pick + ': ' + (e.code || e.message)); } }
+  });
+}
+
 /* kilometrajul total: cautam in lista de semnale a masinii nume care seamana (doar numele, nu se citeste nicio valoare) */
 function catalogKm(file, done) {
   fs.readFile(file, 'utf8', function (err, txt) {
@@ -133,7 +198,7 @@ function run(o) {
     m.found.slice(0, 4).forEach(function (p) { try { probeFile(p); } catch (e) { lines.push('NOU MASINA: ' + p + ': ' + (e.code || e.message)); } });
   } catch (e) { lines.push('NOU MASINA: nu pot citi procesele (' + (e.code || e.message) + ')'); }
   try { paint(o.paintDirs || PAINT_DIRS, o.coding || '/dev/shm/rawcodingdata'); } catch (e) { lines.push('NOU MASINA: vopsea: ' + (e.code || e.message)); }
-  catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done);
+  diskSearch(o, function () { catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done); });
   return lines;
 }
 

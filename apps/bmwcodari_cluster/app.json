@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -140,7 +140,9 @@
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {"_instances":"HMI_CID","playerMetadata":"rs","mainMenuMetadata":"rs","coverArt":"rs","trackProgress":"rs","_optional":"melodia, artistul si coperta"},
     "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {"_instances":["CarPlayMedia","AndroidAutoProjected","ExternalDeviceBtA","ExternalDeviceBtB","ExternalDeviceUsbFrontA","ExternalDeviceUsbFrontB","OnlineEntertainmentComponent_1","MusicCollectionInstanceFront"],"currentItemMetadata":"rs","currentItemTime":"rs","_optional":"coperta albumului"},
     "de.bmw.dass.TrafficSignRecognition": {
-      "TrafficSignRecognition": "rs",
+      "_broadcasts": [
+        "TrafficSignRecognition"
+      ],
       "_optional": "limita de viteza"
     },
     "de.bmw.body.Light": {
