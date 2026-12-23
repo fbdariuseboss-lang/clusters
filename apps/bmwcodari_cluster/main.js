@@ -917,7 +917,7 @@ function startEngine(ctx){
     keys.forEach(function(k){ var c=REC.ch[k]; L.push((c.n>20?'(continuu) ':'>> ')+k+': '+c.first+' -> '+c.now+'  ('+c.n+'x) valori: '+c.vals.join(', ')); });
     return L;
   };
-  setTimeout(function(){ try { if(CarProbe) CarProbe.run(); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }, 45000);   // o singura data: unde e imaginea masinii
+  setTimeout(function(){ try { if(CarProbe) CarProbe.run({ renderer: cr && cr.backend ? { backend:cr.backend, targets:cr.targets } : null }); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }, 45000);   // o singura data: unde e imaginea masinii
   engine.dataLines=function(){
     var L=engine.recLines();
     if(REC.on) return L;

@@ -189,16 +189,87 @@ function catalogKm(file, done) {
   });
 }
 
+/* ---- HARDWARE: procesor, memorie, placa video + test de viteza (ca sa calibram simulatorul pe PC). Doar citire,
+   fara serii sau VIN. ---- */
+function txt(p) { try { return String(fs.readFileSync(p, 'utf8')).trim(); } catch (e) { return e.code === 'EACCES' || e.code === 'EPERM' ? '!' : ''; } }
+function ls(p) { try { return fs.readdirSync(p); } catch (e) { return []; } }
+function val(p) { var v = txt(p); return v === '' ? '-' : v === '!' ? 'fara acces' : v.split('\n')[0].slice(0, 40); }
+
+function hwInfo(root) {
+  var r = root || '', out = [];
+  function add(s) { out.push(('NOU HW: ' + s).slice(0, 150)); }
+  try {
+    var c = txt(r + '/proc/cpuinfo'), model = /(?:^|\n)(?:model name|Processor|cpu model)\s*:\s*(.+)/.exec(c), hard = /(?:^|\n)Hardware\s*:\s*(.+)/.exec(c);
+    var part = /(?:^|\n)CPU part\s*:\s*(\S+)/.exec(c), n = (c.match(/(^|\n)processor\s*:/g) || []).length, mhz = /(?:^|\n)cpu MHz\s*:\s*([\d.]+)/.exec(c);
+    add('procesor: ' + (model ? model[1] : (part ? 'ARM part ' + part[1] : 'necunoscut')) + (hard ? ' | ' + hard[1] : '') + ' | nuclee=' + n + (mhz ? ' | acum ' + Math.round(+mhz[1]) + ' MHz' : ''));
+    var F = r + '/sys/devices/system/cpu/cpu0/cpufreq/';
+    add('frecventa kHz: max=' + val(F + 'cpuinfo_max_freq') + ' acum=' + val(F + 'scaling_cur_freq') + ' regim=' + val(F + 'scaling_governor') + ' | arhitectura=' + process.arch + ' nucleu=' + (txt(r + '/proc/sys/kernel/osrelease') || '?').slice(0, 30));
+    var m = txt(r + '/proc/meminfo');
+    var kb = function (k) { var x = new RegExp('(?:^|\\n)' + k + ':\\s+(\\d+)').exec(m); return x ? Math.round(+x[1] / 1024) + 'MB' : '?'; };
+    add('RAM: total=' + kb('MemTotal') + ' liber=' + kb('MemAvailable') + ' swap=' + kb('SwapTotal'));
+    var cg = txt(r + '/proc/self/cgroup').split('\n'), dir = {}, st = txt(r + '/proc/self/status'), al = /Cpus_allowed_list:\s*(\S+)/.exec(st);
+    cg.forEach(function (l) { var p = l.split(':'); if (p.length >= 3) p[1].split(',').forEach(function (k) { dir[k] = p.slice(2).join(':'); }); });
+    var mem = r + '/sys/fs/cgroup/memory' + (dir.memory || ''), cpu = r + '/sys/fs/cgroup/cpu' + (dir.cpu || '');
+    add('limite aplicatii: memorie=' + val(mem + '/memory.limit_in_bytes') + ' cpu_quota=' + val(cpu + '/cpu.cfs_quota_us') + ' cpu_shares=' + val(cpu + '/cpu.shares') + ' nuclee_permise=' + (al ? al[1] : '?') + ' | incarcare=' + (txt(r + '/proc/loadavg').split(' ').slice(0, 3).join(' ') || '?'));
+    var gpu = [];
+    ls(r + '/sys/class/drm').filter(function (x) { return /^card\d+$/.test(x); }).forEach(function (card) {
+      var d = r + '/sys/class/drm/' + card, u = txt(d + '/device/uevent'), drv = /DRIVER=(\S+)/.exec(u), id = /PCI_ID=(\S+)/.exec(u), of = /OF_COMPATIBLE_0=(\S+)/.exec(u);
+      var f = txt(d + '/gt_max_freq_mhz');
+      gpu.push(card + ' ' + (drv ? drv[1] : '?') + (id ? ' ' + id[1] : '') + (of ? ' ' + of[1] : '') + (f && f !== '!' ? ' max ' + f + 'MHz' : ''));
+    });
+    var k = r + '/sys/class/kgsl/kgsl-3d0/', km = txt(k + 'gpu_model'); if (km) gpu.push('kgsl ' + km + ' ' + val(k + 'max_gpuclk'));
+    var pvr = txt(r + '/proc/pvr/version'); if (pvr) gpu.push('PowerVR ' + pvr.split('\n')[0].slice(0, 50));
+    var mods = txt(r + '/proc/modules').split('\n').map(function (l) { return l.split(' ')[0]; }).filter(function (x) { return /i915|pvrsrv|galcore|mali|kgsl|nvidia|nvgpu|vc4|amdgpu|virtio_gpu/i.test(x); });
+    add('placa video: ' + (gpu.join(' ; ') || 'nu apare in /sys') + (mods.length ? ' | module: ' + mods.join(',') : '') + ' | /dev/dri: ' + (ls(r + '/dev/dri').join(',') || '-'));
+  } catch (e) { add('eroare: ' + (e.code || e.message)); }
+  return out;
+}
+
+/* TEST DE VITEZA: aceleasi mici calcule rulate pe PC (Node 8) dau PC_MS; raportul = de cate ori e masina mai lenta.
+   Cel mai bun din 9, cate unul la 60 ms, ca sa nu blocheze bordul. */
+var PC_MS = [0.17, 2.1, 1.1];   // masurate pe PC-ul cu simulatorul, Node 8.16.2
+function kernels() {
+  var a = Buffer.alloc(256 * 256 * 4), b = Buffer.alloc(256 * 256 * 4), big = Buffer.alloc(4 * 1048576), big2 = Buffer.alloc(4 * 1048576), i;
+  for (i = 0; i < a.length; i++) a[i] = (i * 7) & 255;
+  var obj = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 'x', g: 'y', h: 8, i: 9, j: 10, k: 11, l: 12 };
+  return [
+    function () { for (var p = 0; p < a.length; p += 4) { var s = a[p + 3], t = 255 - s; b[p] = (a[p] * s + b[p] * t) >> 8; b[p + 1] = (a[p + 1] * s + b[p + 1] * t) >> 8; b[p + 2] = (a[p + 2] * s + b[p + 2] * t) >> 8; b[p + 3] = 255; } },
+    function () { var k, n, e; for (n = 0; n < 8000; n++) { e = {}; for (k in obj) e[k] = obj[k]; e.a = n; } return e; },
+    function () { for (var n = 0; n < 4; n++) { big.copy(big2); big2.copy(big); } }
+  ];
+}
+function speedTest(done) {
+  var out = [], K;
+  try { K = kernels(); } catch (e) { out.push('NOU HW: test viteza: ' + e.message); return done(out); }
+  var best = K.map(function () { return 1e9; }), run = 0;
+  function step() {
+    try {
+      var i = run % K.length, h = process.hrtime(); K[i](); var d = process.hrtime(h), ms = d[0] * 1000 + d[1] / 1e6;
+      if (ms < best[i]) best[i] = ms;
+      if (++run < K.length * 9) { var t = setTimeout(step, 60); if (t.unref) t.unref(); return; }
+      var names = ['desen', 'obiecte', 'memorie'];
+      out.push('NOU HW: test viteza: ' + best.map(function (v, j) { return names[j] + ' ' + v.toFixed(2) + 'ms (PC ' + PC_MS[j] + ') = x' + (v / PC_MS[j]).toFixed(1); }).join(' | '));
+    } catch (e) { out.push('NOU HW: test viteza: ' + e.message); }
+    done(out);
+  }
+  step();
+}
+
 function run(o) {
   o = o || {};
   lines = [];
+  hwInfo(o.root).forEach(function (l) { lines.push(l); });
+  if (o.renderer) lines.push(('NOU HW: afisare ceasuri: ' + JSON.stringify(o.renderer)).slice(0, 150));
   try {
     var m = openModel(o.proc || '/proc');
     lines.push('NOU MASINA: procese HmiMain=' + m.hmi + (m.denied ? ' (' + m.denied + ' fara acces)' : '') + ' | fisiere model deschise=' + m.found.length);
     m.found.slice(0, 4).forEach(function (p) { try { probeFile(p); } catch (e) { lines.push('NOU MASINA: ' + p + ': ' + (e.code || e.message)); } });
   } catch (e) { lines.push('NOU MASINA: nu pot citi procesele (' + (e.code || e.message) + ')'); }
   try { paint(o.paintDirs || PAINT_DIRS, o.coding || '/dev/shm/rawcodingdata'); } catch (e) { lines.push('NOU MASINA: vopsea: ' + (e.code || e.message)); }
-  diskSearch(o, function () { catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done); });
+  speedTest(function (out) {
+    out.forEach(function (l) { lines.push(l); });
+    diskSearch(o, function () { catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done); });
+  });
   return lines;
 }
 
