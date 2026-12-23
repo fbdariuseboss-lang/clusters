@@ -374,6 +374,7 @@ function startEngine(ctx){
   var sigW=null;
   var X=require('./extra_signals.js')({
     watch:function(iface, handlers, pollMs){ if(sigW && sigW.watch) sigW.watch(iface,instFor(iface),handlers,log, pollMs?{ pollMs:pollMs }:undefined); },
+    op:function(name, ms){ if(probe) probe.op(name, ms); },
     watchPrivate:function(iface, inst, handlers, pollMs){ if(ctx.signals && ctx.signals.watch) ctx.signals.watch(iface, /HmiMediaState$/.test(iface)?instFor(iface):inst, handlers, log, { pollMs:pollMs }); },   // fara inregistrare: titlurile nu ajung in loguri
     R:R, diagRead:diagRead, note:function(t){ diagAdd(t); }, next:function(){ engine.nextWidget('BC'); },
     installLine:installLine, carData:function(){ return car?car.data():null; }, units:function(){ return unitsNow(); }, isDiesel:function(){ return engine.motor==='diesel'; }
@@ -991,10 +992,13 @@ function startEngine(ctx){
         +(d?' rpm='+Math.round(d.rpm||0)+' v='+Math.round(d.speed||0):'')+' mod='+driveIdxNow()
         +(Flight?(function(){ var m=memNow(); return (m.limit!=null?' cg='+m.used+'/'+m.limit:'')+(m.free!=null?' liber='+m.free:''); })():''));
       if(BB.length>15) BB.shift(); if(++bbN%3===0 || (hh.lag||0)>250) fs.writeFileSync(BBF, BB.join('\n'));
-      /* detaliu de memorie (ce proces/categorie umple cgroup-ul): doar din 10 in 10 s, sau imediat daca memoria e aproape plina */
-      var mNow=memNow(); /* cu memoria aproape plina (mereu, pe masinile cu multe aplicatii) la 5 s, nu in fiecare secunda */
-      if(Flight && bbN%((mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85)?5:10)===0){
-        try { fs.writeFileSync(CGF, JSON.stringify({ at:new Date(now).toISOString().slice(11,19), limit:mNow.used+'/'+mNow.limit, lines:Flight.cgDetail() })); } catch(e){} }
+      /* detaliu de memorie (ce proces/categorie umple cgroup-ul): din 30 in 30 s, sau din 15 in 15 daca e aproape plina. Citeste
+         toate procesele si scrie un fisier cu memoria plina, deci costa; e cronometrat ("memorie detaliu" in pagina LAG). */
+      var mNow=memNow();
+      if(Flight && bbN%((mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85)?15:30)===0){
+        var tCg=Date.now();
+        try { fs.writeFileSync(CGF, JSON.stringify({ at:new Date(now).toISOString().slice(11,19), limit:mNow.used+'/'+mNow.limit, lines:Flight.cgDetail() })); } catch(e){}
+        if(probe) probe.op('memorie detaliu', Date.now()-tCg); }
       } catch(e){}
     HS.prev=cur; HS.lagMax=0; HS.at=now;
   }

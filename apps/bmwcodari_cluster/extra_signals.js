@@ -237,7 +237,7 @@ module.exports=function(deps){
 
   function onRange(v){ er.raw=short(v); var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
 
-  var MEDIA=require('./media_now.js')({ R:deps.R, watch:deps.watchPrivate });
+  var MEDIA=require('./media_now.js')({ R:deps.R, op:deps.op, watch:deps.watchPrivate });
   var GROUPS={
     media:  function(){ MEDIA.start(); },
     bc:     function(){ deps.watch('de.bmw.body.Light', { IndicatorSteeringColumn:onStalk }); },

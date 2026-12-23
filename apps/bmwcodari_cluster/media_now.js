@@ -71,9 +71,13 @@ module.exports=function(deps){
   function song(){ return hmi.title || main.title; }
   function artist(){ return hmi.artist || main.artist; }
 
+  /* Coperta e recitita din 5 in 5 secunde. Aceeasi imagine NU se mai decodeaza (JPEG in JavaScript = zeci de ms pe PC,
+     spre o secunda pe masina) si nu se mai redeseneaza / retrimite la ceasuri. */
   function setCover(buf){
     try {
-      var img=null;
+      var img=null, sum=require('crypto').createHash('md5').update(buf).digest('hex');
+      if(cover && cover.sum===sum) return;
+      var t0=Date.now();
       if(buf[0]===0xFF && buf[1]===0xD8){
         var j=require('./jpeg.js')(buf, { useTArray:true, formatAsRGBA:true, maxResolutionInMP:9, maxMemoryUsageInMB:64, tolerantDecoding:true });
         img=shrink(j.data, j.width, j.height);
@@ -84,7 +88,8 @@ module.exports=function(deps){
       }
       if(!img){ why='format necunoscut '+buf.slice(0,4).toString('hex'); return; }
       if(cover) deps.R.dropImage(cover.key);
-      cover={ key:'cover:'+(++coverN), img:img }; why='ok '+img.w+'x'+img.h;
+      cover={ key:'cover:'+(++coverN), img:img, sum:sum }; why='ok '+img.w+'x'+img.h;
+      if(deps.op) deps.op('coperta', Date.now()-t0);
     } catch(e){ why='decodare: '+String(e&&e.message||e).slice(0,80); }
   }
   function dropCover(){ if(cover){ deps.R.dropImage(cover.key); cover=null; } }
