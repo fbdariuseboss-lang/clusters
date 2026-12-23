@@ -22,7 +22,7 @@ module.exports=function(deps){
   var on={}, X={};
   var bc={ last:null, seen:[], presses:0, at:0 };
   var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
-  var acc={ lim:0, state:0, mod:0, wheel:0, set:NaN, bars:NaN, raw:'nu a venit' };
+  var acc={ lim:0, state:0, mod:0, wheel:0, hadWheel:false, set:NaN, bars:NaN, raw:'nu a venit' };
   var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
@@ -61,6 +61,15 @@ module.exports=function(deps){
     else if(typeof w==='string'){ var t=w.toUpperCase(); s=/OFF|NONE|INVALID/.test(t)?0:/RED|TOR/.test(t)?4:/YELLOW|HOR/.test(t)?3:/GREEN/.test(t)?2:/GR[AE]Y|STANDBY|INACTIVE|PASSIVE/.test(t)?1:/ACTIVE/.test(t)?2:1; }
     return (s===1||s===2) && (hands===1||hands===true) ? 3 : s;
   }
+  /* volanul de pe bord, ca la BMW: cu limitatorul dispare; la cancel e gri; banda pierduta = ce trimite masina (galben),
+     apoi gri pana o citeste iar */
+  function wheelShown(){
+    if(acc.lim) return 0;
+    if(acc.wheel>=3) return acc.wheel;
+    if(!acc.state || acc.mod===1) return 0;   // doar distanta: fara volan
+    if(acc.state===1) return acc.hadWheel||acc.wheel ? 1 : 0;
+    return acc.wheel || (acc.hadWheel ? 1 : 0);
+  }
   /* ---- ACC / limitator: 0 oprit, 1 in asteptare, 2 activ ---- */
   function onAssist(v){
     acc.n=(acc.n||0)+1;
@@ -79,11 +88,13 @@ module.exports=function(deps){
     else { isAcc=(sym>=1&&sym<=5)||(sym>=35&&sym<=37)||(sym>=67&&sym<=69); isLim=sym>=7&&sym<=12; full=false; }
     if(typeof col==='string') on=/OFF|NONE|INVALID/i.test(col) ? 0 : /INACTIVE|STANDBY|PASSIVE|INTERRUPT/i.test(col) ? 1 : /ACTIVE|OVERRIDE|CRITICAL/i.test(col) ? 2 : 1;
     else on=(col===1||col===2||col===4) ? 2 : col===3 ? 1 : 0;
+    if(!on && typeof sym==='string' && (isAcc||isLim)) on=1;   // ACC / limitator ales dar oprit din Cancel: ramane gri
     acc.state=isAcc ? on : 0;
     acc.lim=isLim ? on : 0;   // 0 oprit, 1 asteptare, 2 activ
     acc.mod=!acc.state ? 0 : full ? 2 : 1;   // 1 = doar distanta, 2 = cu asistentul de directie
     acc.set=on && num(set) && set>=1 && set<=330 ? set : NaN;
     acc.bars=acc.state && num(bars) && bars>=1 && bars<=4 ? bars : NaN;
+    if(!acc.state) acc.hadWheel=false; else if(acc.state===2 && (acc.wheel>0 || acc.mod===2)) acc.hadWheel=true;   // directia a fost in joc
   }
 
   /* ---- LIMITATORUL de viteza (LIM): inca nu stim ce trimite masina -> tinem istoric cu tot ce se schimba in datele de asistenta ---- */
@@ -227,6 +238,7 @@ module.exports=function(deps){
   function onRange(v){ er.raw=short(v); var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
 
   var MEDIA=require('./media_now.js')({ R:deps.R, watch:deps.watchPrivate });
+  var CAR=require('./car_render.js')({ R:deps.R, note:deps.note });
   var GROUPS={
     media:  function(){ MEDIA.start(); },
     bc:     function(){ deps.watch('de.bmw.body.Light', { IndicatorSteeringColumn:onStalk }); },
@@ -248,11 +260,13 @@ module.exports=function(deps){
     if(!design) return;
     var s; try { s=JSON.stringify(design.root||[], function(k,v){ return (typeof v==='string' && v.length>300) ? undefined : v; }); } catch(e){ return; }
     for(var g in USES) if(USES[g].test(s)) start(g);
+    if(/"carRender":true/.test(s)) CAR.start();   // nu e in GROUPS: raportul nu trebuie sa porneasca decodarea
   };
 
   X.fill=function(o){
     MEDIA.fill(o);
-    o.acc=acc.state; o.volan=acc.wheel; o.volan_blink=acc.wheel>=3 ? (Math.floor(Date.now()/500)&1) : 0; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
+    CAR.fill(o);
+    o.acc=acc.state; o.volan=wheelShown(); o.volan_blink=o.volan>=3 ? (Math.floor(Date.now()/500)&1) : 0; o.acc_text=acc.lim||acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
@@ -263,7 +277,7 @@ module.exports=function(deps){
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
     return o;
   };
-  X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.car_src, s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){
@@ -280,9 +294,9 @@ module.exports=function(deps){
       'NOU CONSUM: acum='+f(cons.cur)+' mediu='+f(cons.avg)+' '+cons.unit+' | electric '+f(cons.elCur)+'/'+f(cons.elAvg)+' | viteza medie '+f(cons.speed),
       'NOU CONSUM brut: '+cons.raw,
       deps.installLine ? deps.installLine() : '',
-      MEDIA.line(),
+      MEDIA.line()].concat(CAR.line(), [
       'NOU AUTONOMIE electrica: '+f(er.km)+' km | '+er.raw
-    ]);
+    ]));
   };
   return X;
 };

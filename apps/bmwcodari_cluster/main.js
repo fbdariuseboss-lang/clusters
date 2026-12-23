@@ -463,7 +463,7 @@ function startEngine(ctx){
   }
   /* dupa schimbarea widgetului: cadrul nou a plecat cu `ms` de transfer in fata -> atunci apar textele si notificarea */
   function widgetShown(ms){ if(engine.trip && engine.widgetPending) engine.trip.widget(widgetName()||('widget '+(engine.widgetIdx||0)), Date.now()-engine.widgetPending+ms); engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+1800 : 0; }
-  function widgetHold(){ if(engine.widgetPending && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
+  function widgetHold(){ if(engine.widgetPending && !SW.busy() && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
@@ -508,6 +508,10 @@ function startEngine(ctx){
   }
 
   var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
+  /* schimbarea de widget: vechiul ramane pe ecran pana ajunge cel nou (widget_swap.js) */
+  var SW=require('./widget_swap.js')({ log:function(t){ DBG(t); },
+    freeze:function(on){ if(gpu) gpu.frozen=on; },
+    onFlip:function(){ lastKey=''; sigAt=0; if(engine.widgetPending) widgetShown(0); widgetMap(); } });
 
   /* CUTIA NEAGRA (patratul negru care apare pe borduri custom, pe masini M / G22):
      BMW deseneaza cutia neagra (pozitia veche masurata: x1406..1597, y342..419, chiar DOUA pe M/G22)
@@ -616,7 +620,7 @@ function startEngine(ctx){
   /* semnalele pregatite o data si refolosite de bucla principala si de placa video (inainte: de ~50 ori pe secunda) */
   var sigC=null, sigAt=0;
   function liveSig(){ var now=Date.now(); if(!sigC || now-sigAt>=45){ sigC=buildSig(car ? car.data() : { demo:false }); sigAt=now; } return sigC; }
-  engine.resetFrame = function(){ sigAt=0; gpuReset(); incrState=newIncr(); lastKey=''; fullIn=0; engine.sentFull=false; engine.prepAt=Date.now(); };  // forteaza cadru complet urmator
+  engine.resetFrame = function(){ SW.abort('bord reincarcat'); sigAt=0; gpuReset(); incrState=newIncr(); lastKey=''; fullIn=0; engine.sentFull=false; engine.prepAt=Date.now(); };  // forteaza cadru complet urmator
 
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
   function renderNow(){
@@ -657,6 +661,7 @@ function startEngine(ctx){
         if(!pdone){ ST.skips++; return; }   // inca se pregateste
         // gata: cadrul initial e in cv, cade mai jos in renderIncremental (_firstPush) si se trimite
       }
+      if(SW.busy()){ SW.tick(cr.blocked); if(SW.stage()==='load'){ ST.skips++; return; } }   // cat e widgetul nou pe drum nu mai trimitem altceva
       var key=sigKey(sig);
       if(key===lastKey && incrState.ready && !incrState._firstPush){ ST.skips++; return; }   // sig (cuantizat) neschimbat -> nimic de facut
       var t0=Date.now();
@@ -676,6 +681,7 @@ function startEngine(ctx){
       if(tRender>800){ DBG('RANDARE LENTA '+tRender+'ms (full='+(!!res.full)+' bg='+(incrState.bg?'DA':'nu')+')'); }   // ca sa vedem ce cadru blocheaza
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       var tp=Date.now(), nbytes=0;
+      var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
       if(res.full){                                 // primul cadru / bord nou -> trimite tot
         cr.pixels(layer, null, src); fullIn=900; ST.fulls++; engine.sentFull=true; nbytes=src.length;
       } else if(!(gpu&&gpu.live) && --fullIn<=0){    // resync periodic rar (doar calea veche; un cadru de 5.5MB = sacadare)
@@ -695,10 +701,10 @@ function startEngine(ctx){
         opTime('urcare_gpu', Date.now()-tUp);
       }
       lastKey=key;
-      var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
+      SW.sent(nbytes, rate);                        // nimic daca nu e in curs o schimbare de widget
       var wait=Math.max(nbytes/rate, (tRender+tPush));
       nextAllowed=Date.now()+wait; PACE.waitMs+=wait;
-      if(engine.widgetPending) widgetShown(nbytes>100000 ? Math.min(3000, Math.round(nbytes/rate)+150) : 0);
+      if(engine.widgetPending && !SW.busy()) widgetShown(nbytes>100000 ? Math.min(3000, Math.round(nbytes/rate)+150) : 0);
       ST.frames++; ST.sumMs+=tRender; if(tRender>ST.maxMs) ST.maxMs=tRender;
       ST.pushMs+=tPush; if(tPush>ST.pushMax) ST.pushMax=tPush; ST.bytes+=nbytes;
     } catch(e){ engine.renderErr={ msg:String(e&&e.message||e), at:Date.now() }; DBG('render: '+engine.renderErr.msg); log.warn('render: '+engine.renderErr.msg); engine.resetFrame(); }
@@ -736,15 +742,19 @@ function startEngine(ctx){
   engine.nextWidget = function(why){
     widgetSync();
     var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
+    if(SW.busy() || (layer && !engine.sentFull)){ SW.refusedPress(why); return false; }   // unul se incarca deja
     engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara
     engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
     sigAt=0; engine.notifUntil=0; engine.notifFrom=0; engine.widgetPending=Date.now();   // notificarea porneste abia dupa ce widgetul a plecat spre ecran
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
-    /* harta Waze dintr-un widget: se gazduieste doar cat widgetul e vizibil. Reasertam si dupa 2s/6s daca harta nu a aparut. */
-    try { rehostMap(); } catch(e){}
-    [2000,6000].forEach(function(ms){ var tt=setTimeout(function(){ try { if(waze && !waze.up) rehostMap(true); } catch(e){} }, ms); if(tt.unref) tt.unref(); });
+    if(layer && cr && cr.ready) SW.start(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget', why); else widgetMap();
     return true;
   };
+  /* harta Waze dintr-un widget: se gazduieste doar cat widgetul e vizibil. Reasertam si dupa 2s/6s daca harta nu a aparut. */
+  function widgetMap(){
+    try { rehostMap(); } catch(e){}
+    [2000,6000].forEach(function(ms){ var tt=setTimeout(function(){ try { if(waze && !waze.up) rehostMap(true); } catch(e){} }, ms); if(tt.unref) tt.unref(); });
+  }
   var wTimer=null;
   function applyWidgetAuto(){
     try { if(wTimer){ clearInterval(wTimer); wTimer=null; } } catch(e){}
@@ -1104,6 +1114,7 @@ function startEngine(ctx){
     catch(e){ log.warn('others_fps: '+(e&&e.message||e)); }
   }
   function rehostMap(force){
+    if(SW.busy()) return;   // harta se muta odata cu widgetul, nu inainte
     if(!waze || !cr) return;
     var mr=null; try { if(engine.curDesign) mr=R.mapRect(engine.curDesign, buildSig({demo:false})); } catch(e){}
     try { waze.want(!!mr); } catch(e){}
@@ -1280,6 +1291,7 @@ function startEngine(ctx){
       // GEAR brut din masina (sa vedem de ce %gear_mode% nu se schimba): stage/program/gear exact cum vin
       try { L.push('waze limita: '+(cr&&cr.othersFps ? (wazeHeld||'-')+' cadre/s cerute' : 'cluster-render nu stie others_fps')+' | harta ascunsa (1 cadru/s): '+(cr&&cr.hostHide ? (mapHidden?'da':'nu, e in widget') : 'cluster-render de pe masina nu stie host_hide')); } catch(e){}
       try { var wi=waze&&waze.info?waze.info():null; L.push('waze: hosted='+mapHosted+' up='+(waze?waze.up:'-')+' stare='+(waze&&waze.st?waze.st.state+'/'+waze.st.target:'-')+' host='+(waze&&waze.host?waze.host.state+(waze.host.reason?'('+waze.host.reason+')':''):'-')+(wi?' | '+wi.text:'')); } catch(e){}
+      L.push.apply(L, SW.lines());
       L.push('widgeturi: '+engine.widgetCount()+' grupuri, stare='+(engine.widgetIdx?engine.widgetIdx+'/'+engine.widgetCount():'fara widget')+', apasari='+(engine.widgetPresses||0)+(engine.curDesign&&engine.widgetCount()?' ['+R.widgetInfo(engine.curDesign).join(' | ')+']':'')+' | BC candidati: '+(engine.bcCandidates||[]).length);
       L.push(engine.catInfo||'catalog: inca necitit (20s dupa pornire)');
       (engine.gearCandidates||[]).forEach(function(c){ L.push('  CUTIE? '+c); });

@@ -271,7 +271,7 @@ function pixelsOnBar(R, bar, n) {
   var pad = Math.ceil((st.tow || 0) + 2);   // doar conturul; umbra moale de dedesubt nu conteaza
   var w = n.width || 0, h = n.height || 0, x0 = (n.cx || 0) - w / 2, y0 = (n.cy || 0) - h / 2;
   var imgs = null;
-  if (n.type === 'image' && n.src && !n.mediaCover && !newSrc) {
+  if (n.type === 'image' && n.src && !n.mediaCover && !n.carRender && !newSrc) {
     imgs = [];
     [n.src, n.fillSrc].forEach(function (src) { if (!src || !imgs) return; var im = R.peekImage(src) || (R.decodePNG ? R.decodePNG(src) : null);   // oricum trebuie decodata la compunerea bordului
       if (im) imgs.push(im); else imgs = null; });
@@ -303,7 +303,7 @@ function okKeys(obj, allowed) { for (var k in obj) if (allowed.indexOf(k) < 0) r
 
 /* un strat poate merge pe GPU: imagine care se ROTESTE, fara alte animatii care i-ar schimba forma */
 function candidate(n) {
-  if (!n || n.type !== 'image' || !n.src || n.visible === false || n.mediaCover) return false;
+  if (!n || n.type !== 'image' || !n.src || n.visible === false || n.mediaCover || n.carRender) return false;
   if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;   // progress / overlay de culoare: doar pe calea CPU (motorul le randeaza)
   if (n.attachTo) return false;
   var b = n.bindings || [], hasRot = false, i;
@@ -320,7 +320,7 @@ function candidate(n) {
 /* highlight "clip" prins de o bara M (se muta cu linia alba): pe CPU inseamna sute de mii de pixeli recompusi la
    fiecare schimbare; pe GPU trimitem doar pozitia noua */
 function followCandidate(n) {
-  if (!n || n.type !== 'image' || !n.src || n.visible === false || !n.clip || !n.attachTo || n.mediaCover) return false;
+  if (!n || n.type !== 'image' || !n.src || n.visible === false || !n.clip || !n.attachTo || n.mediaCover || n.carRender) return false;
   if (n.fillSrc || (n.overlayColor && n.overlayAlpha > 0)) return false;
   var b = n.bindings || [], c = n.conditions || [], i;
   for (i = 0; i < b.length; i++) if (b[i].prop !== 'opacity') return false;
@@ -940,6 +940,7 @@ function createGpu(R, design, opts) {
       if (pop.on) popTick(sig, dt);
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
+        if (G.frozen && p.leaf._wd) continue;                  // widget in curs de schimbare: cele vechi raman, cele noi asteapta
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         if (p.leaf._wh && p.hidden) continue;                 // in alt widget si deja stinsa: nimic de calculat
         p.hidden = !!p.leaf._wh;
