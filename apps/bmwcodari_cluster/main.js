@@ -209,6 +209,9 @@ function startEngine(ctx){
      aplicatia fara sa ne mai dea voie sa scriem ceva, deci la urmatoarea pornire citim ce a ramas -> raportul arata de ce a cazut. */
   var BBF='/tmp/bmwcodari_bb.txt', BB=[], PREVBB=[];
   try { PREVBB=String(fs.readFileSync(BBF,'utf8')).split('\n').filter(function(x){ return x; }).slice(-15); } catch(e){}
+  /* ce umplea memoria (detaliu pe procese/categorii), citit doar din cand in cand: prea greu ca sa-l luam in fiecare secunda */
+  var CGF='/tmp/bmwcodari_cg.txt', PREVCG=[];
+  try { PREVCG=JSON.parse(fs.readFileSync(CGF,'utf8')); } catch(e){ PREVCG=[]; }
   try { if(fs.existsSync(ARM)){ var am=JSON.parse(fs.readFileSync(ARM,'utf8'))||{}; disarm();
       var lv=SAFE.b[am.id]||0, nr=(SAFE.n[am.id]||0)+1;
       if(nr>=4){ safeStart=true; delete SAFE.n[am.id]; CRASHNOTE='CADERE de 4 ori la rand cu bordul "'+am.id+'" -> OFF doar la pornirea asta; revine la urmatoarea'; }
@@ -871,7 +874,7 @@ function startEngine(ctx){
   var HIST=[], HS={ at:Date.now(), lagMax:0, fr:0, kb:0, rms:0, rn:0, pz:0, bl:0, gm:0, prev:null }, BLK=[];
   var CRASHF=SEL+'.crash', CRASHPAGE=null, selAt=Date.now(), rssPeak=0;
   try { CRASHPAGE=JSON.parse(fs.readFileSync(CRASHF,'utf8')); } catch(e){}
-  var PM=null; try { PM=Flight?Flight.postmortem(PREVBB, PREVEV, CRASHNOTE):null; } catch(e){ DBG('postmortem: '+(e&&e.message||e)); }
+  var PM=null; try { PM=Flight?Flight.postmortem(PREVBB, PREVEV, CRASHNOTE, PREVCG):null; } catch(e){ DBG('postmortem: '+(e&&e.message||e)); }
   if(PM){
     CRASHPAGE={ at:new Date().toISOString().slice(0,19), lines:PM };
     var saveCrash=function(){ try { fs.writeFileSync(CRASHF, JSON.stringify(CRASHPAGE)); } catch(e){} };
@@ -968,7 +971,11 @@ function startEngine(ctx){
       BB.push(new Date(now).toISOString().slice(11,19)+' rss='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+' ext='+Math.round((mu.external||0)/1048576)+'MB lag='+(hh.lag||0)+'ms cpu='+(hh.cpu||0)+'% bord='+(engine.curDesign?engine.curDesign.id:'OFF')+((engine.preparing&&engine.preparing())?' INCARCA':'')+(gpu?(gpu.live?' gpu=live '+gpu.shownCount()+'/'+gpu.pieces.length:' gpu=pregatire'):' gpu=nu')+' sigur='+safeLvl()+(GC?'':' FARA-GC')
         +(d?' rpm='+Math.round(d.rpm||0)+' v='+Math.round(d.speed||0):'')+' mod='+driveIdxNow()
         +(Flight?(function(){ var m=memNow(); return (m.limit!=null?' cg='+m.used+'/'+m.limit:'')+(m.free!=null?' liber='+m.free:''); })():''));
-      if(BB.length>15) BB.shift(); if(++bbN%3===0 || (hh.lag||0)>250) fs.writeFileSync(BBF, BB.join('\n')); } catch(e){}
+      if(BB.length>15) BB.shift(); if(++bbN%3===0 || (hh.lag||0)>250) fs.writeFileSync(BBF, BB.join('\n'));
+      /* detaliu de memorie (ce proces/categorie umple cgroup-ul): doar din 10 in 10 s, sau imediat daca memoria e aproape plina */
+      var mNow=memNow(); if(Flight && (bbN%10===0 || (mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85))){
+        try { fs.writeFileSync(CGF, JSON.stringify({ at:new Date(now).toISOString().slice(11,19), limit:mNow.used+'/'+mNow.limit, lines:Flight.cgDetail() })); } catch(e){} }
+      } catch(e){}
     HS.prev=cur; HS.lagMax=0; HS.at=now;
   }
   /* STATUS: ce se intampla ACUM cu ceasurile (ecranul principal). level: off / busy / ok / warn / err */

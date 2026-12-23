@@ -93,7 +93,7 @@ function verdict() {
 }
 
 /* pagina CADERE: construita din liniile cutiei negre ale sesiunii anterioare */
-function postmortem(prevBB, prevEV, crashNote) {
+function postmortem(prevBB, prevEV, crashNote, prevCG) {
   var last = prevBB[prevBB.length - 1] || '';
   if (!last || /bord=OFF/.test(last)) return null;
   var started = null, wasOff = false;
@@ -108,6 +108,10 @@ function postmortem(prevBB, prevEV, crashNote) {
   if (prevDeath) prevDeath.split('\n').slice(0, 5).forEach(function (l) { L.push('la oprire: ' + l); });
   prevBB.slice(-3).forEach(function (l) { L.push(l); });
   prevEV.slice(-3).forEach(function (l) { L.push('ev ' + l); });
+  if (prevCG && prevCG.at) {
+    L.push('=== CE UMPLEA MEMORIA (ultima citire, acum ' + prevCG.at + ', folosit/limita=' + prevCG.limit + '):');
+    (prevCG.lines || []).forEach(function (l) { L.push(l); });
+  }
   return L.map(mask);
 }
 
