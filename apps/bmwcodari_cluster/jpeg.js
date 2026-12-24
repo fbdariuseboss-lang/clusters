@@ -88,7 +88,23 @@ var JpegImage = (function jpegImage() {
         p = q;
       }
     }
-    return code[0].children;
+    return withLookup(code[0].children);
+  }
+
+  /* CodariBMW: codurile de cel mult LOOK biti se afla dintr-o singura citire in tabel (lungime<<8 | simbol), in loc de
+     mers prin arbore bit cu bit. Codurile mai lungi raman pe arbore. Aceiasi pixeli. */
+  var LOOK = 9;
+  function withLookup(tree) {
+    var lut = new Int32Array(1 << LOOK);
+    (function walk(node, code, len) {
+      for (var b = 0; b < 2; b++) {
+        var n = node[b], c = (code << 1) | b, l = len + 1;
+        if (typeof n === 'number') lut.fill((l << 8) | n, c << (LOOK - l), (c + 1) << (LOOK - l));
+        else if (typeof n === 'object' && n !== null && l < LOOK) walk(n, c, l);
+      }
+    })(tree, 0, 0);
+    tree.lut = lut;
+    return tree;
   }
 
   function decodeScan(data, offset,
@@ -103,39 +119,57 @@ var JpegImage = (function jpegImage() {
     var maxH = frame.maxH, maxV = frame.maxV;
 
     var startOffset = offset, bitsData = 0, bitsCount = 0;
-    function readBit() {
-      if (bitsCount > 0) {
-        bitsCount--;
-        return (bitsData >> bitsCount) & 1;
-      }
-      bitsData = data[offset++];
-      if (bitsData == 0xFF) {
-        var nextByte = data[offset++];
-        if (nextByte) {
-          throw new Error("unexpected marker: " + ((bitsData << 8) | nextByte).toString(16));
+    /* CodariBMW: bitii se incarca in avans (cel mult 32), fara sa treaca de un marker (FF urmat de altceva decat 00) */
+    function fill() {
+      while (bitsCount <= 24) {
+        var b = data[offset];
+        if (b === 0xFF) {
+          if (data[offset + 1]) return;   // marker: ramane in date
+          offset += 2;                    // FF 00 = un octet FF
+        } else {
+          offset++;                       // dupa sfarsitul fisierului vin zerouri, ca inainte
         }
-        // unstuff 0
+        bitsData = (bitsData << 8) | b;
+        bitsCount += 8;
       }
-      bitsCount = 7;
-      return bitsData >>> 7;
+    }
+    function needBits() {
+      fill();
+      if (bitsCount === 0) throw new Error("unexpected marker: " + ((0xFF00 | data[offset + 1])).toString(16));
+    }
+    /* la sfarsit de interval: octetii incarcati dar nefolositi se dau inapoi */
+    function giveBack() {
+      for (var n = bitsCount >> 3; n > 0; n--) offset -= (data[offset - 1] === 0 && data[offset - 2] === 0xFF) ? 2 : 1;
+      bitsCount = 0;
+    }
+    function readBit() {
+      if (bitsCount === 0) needBits();
+      bitsCount--;
+      return (bitsData >>> bitsCount) & 1;
     }
     function decodeHuffman(tree) {
-      var node = tree, bit;
-      while ((bit = readBit()) !== null) {
-        node = node[bit];
+      if (bitsCount < 16) fill();
+      if (bitsCount >= LOOK) {
+        var hit = tree.lut[(bitsData >>> (bitsCount - LOOK)) & ((1 << LOOK) - 1)];
+        if (hit !== 0) { bitsCount -= hit >> 8; return hit & 255; }
+      }
+      var node = tree;
+      for (;;) {
+        node = node[readBit()];
         if (typeof node === 'number')
           return node;
         if (typeof node !== 'object')
           throw new Error("invalid huffman sequence");
       }
-      return null;
     }
     function receive(length) {
+      if (length <= 16) {
+        if (bitsCount < length) fill();
+        if (bitsCount >= length) { bitsCount -= length; return (bitsData >>> bitsCount) & ((1 << length) - 1); }
+      }
       var n = 0;
       while (length > 0) {
-        var bit = readBit();
-        if (bit === null) return;
-        n = (n << 1) | bit;
+        n = (n << 1) | readBit();
         length--;
       }
       return n;
@@ -325,6 +359,8 @@ var JpegImage = (function jpegImage() {
           if (mcu === mcuExpected) break;
         }
       }
+
+      giveBack();   // offset exact ca la citirea bit cu bit
 
       if (mcu === mcuExpected) {
         // Skip trailing bytes at the end of the scan - until we reach the next marker
