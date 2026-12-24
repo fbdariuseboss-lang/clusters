@@ -1572,7 +1572,7 @@ function drawTop(c, engine){
   c.clear(BG);
   var lg=logo(); if(lg) picture(c, 7001, lg.d, lg.w, lg.h, 22, 6, lg.w, lg.h);
   var cur=engine.ui.tab;
-  [['boards','DESIGNS'],['set','OPTIONS'],['logs','LOGS']].forEach(function(t,i){
+  [['boards','CLUSTERS'],['set','SETTINGS'],['logs','LOGS']].forEach(function(t,i){
     var x=146+i*214, on=cur===t[0];
     if(on) c.roundRect(x,30,200,50,10,RED); else c.strokeRoundRect(x,30,200,50,10,2,RED);
     mid(c,t[1],x+100,63,23,INK);
@@ -1641,6 +1641,7 @@ function drawSettings(c, engine){
   drawTop(c, engine);
   var st=engine.settingsObj, all=(st&&st.schema)||[], PER=14, list=all.filter(function(s){ return s.key!=='shift_start' && s.key!=='shift_stop'; }), hasShift=list.length<all.length;
   if(hasShift) list.unshift({ key:'__shift', type:'shift' });
+  list.unshift({ key:'__refresh', type:'refresh' });
   var npg=Math.max(1,Math.ceil(list.length/PER)), pages=npg+(hasShift?1:0), pg=Math.max(0,Math.min(pages-1, engine.setPage||0));
   engine.setPage=pg;
   if(!list.length) c.text('Setarile nu sunt disponibile aici.', 40, 200, 20, MUT, {font:'label',literal:true});
@@ -1653,6 +1654,13 @@ function drawSettings(c, engine){
   list.slice(pg*PER,pg*PER+PER).forEach(function(s,i){
     var x=30+(i>=7?780:0), y=116+(i%7)*52, w=760;
     c.roundRect(x,y,w,46,8,PANEL);
+    if(s.type==='refresh'){
+      var busy=Date.now()-(engine.refreshAt||0)<2500;
+      c.text('Refresh clusters', x+16, y+30, 20, INK, {font:'label',literal:true});
+      if(busy) c.roundRect(x+w-334,y+4,328,38,8,RED); else c.strokeRoundRect(x+w-334,y+4,328,38,8,2,RED);
+      mid(c,busy?'REFRESHING...':'REFRESH',x+w-170,y+30,20,INK);
+      c.target(x,y,w,46, function(){ engine.refreshAll(); }, 'set:refresh', 8); return;
+    }
     if(s.type==='shift'){
       c.text('Shift lights', x+16, y+30, 20, INK, {font:'label',literal:true});
       c.text(st.get('shift_start')+' - '+st.get('shift_stop')+' rpm', x+w-600, y+30, 20, [110,190,255,255], {font:'label',literal:true});

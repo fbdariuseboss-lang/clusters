@@ -1,12 +1,11 @@
 'use strict';
 /* ui_home.js - ecranul principal de pe unitate (1600x520): fundal bmwcodari.ro, poza masinii (car.png din datele
-   aplicatiei, daca exista), CLUSTER STATUS, un rand cu previzualizarile bordurilor si butoanele de jos. Node 8.16.2. */
+   aplicatiei, daca exista), CLUSTER STATUS, un rand cu previzualizarile bordurilor; butoanele de jos sunt in fundal. Node 8.16.2. */
 var zlib = require('zlib');
 
 var W = 1600, H = 520, PER = 3;
 var BOX = { x: 752, y: 101, w: 830, h: 264 };      // chenarul listei din mockup: randul nu iese din el
 var GAP = 14, CW = 247, CH = 93;                    // previzualizare 8:3
-var PAD = 24;                                       // spatiul din stanga/dreapta textului intr-un buton
 var CAR = { x: 182, y: 166, w: 320, h: 170 };          // locul pozei: in banda oblica din fundal, deasupra textului "M CLUSTERS"
 var INK = [244, 246, 247, 255], MUT = [148, 163, 190, 255], CYAN = [0, 190, 255, 255], RED = [214, 45, 20, 255],
     GLASS = [5, 12, 30, 205], DARK = [0, 0, 0, 255], EDGE = [110, 140, 190, 90], WHITE = [255, 255, 255, 255];
@@ -98,15 +97,6 @@ module.exports = function (opt) {
     c.target(cx - 18, cy - 46, 36, 92, run, key, 6);
   }
 
-  /* butoanele de jos: text simplu in chenar subtire; cel activ are chenarul rosu */
-  function button(c, x, label, on, run, key) {
-    var w = width(c, label, 24) + 2 * PAD;
-    c.strokeRoundRect(x, 446, w, 52, 6, on ? 3 : 1, on ? RED : EDGE);
-    center(c, label, x + w / 2, 481, 24, on ? WHITE : INK);
-    c.target(x, 444, w, 58, run, key, 6);
-    return x + w;
-  }
-
   return function draw(c, engine) {
     var d = background(engine);
     c.clear([3, 14, 36, 255]);
@@ -124,15 +114,10 @@ module.exports = function (opt) {
     txt(c, page, BOX.x + BOX.w - width(c, page, 22), 390, 22, INK);
     if (!(engine.boards || []).length) txt(c, 'Niciun bord inca. Trimite din Configurator (buton UPDATE).', BOX.x, 350, 18, [255, 180, 70, 255], 'label');
 
-    var fresh = Date.now() - (engine.refreshAt || 0) < 2500;
-    // de la dreapta la stanga: ultimul buton se termina la marginea chenarului
-    var list = [['DESIGNS', true, function () { engine.ui.tab = 'boards'; }, 'top:boards'],
-                ['OPTIONS', false, function () { engine.ui.tab = 'set'; }, 'top:set'],
-                ['LOGS', false, function () { engine.ui.tab = 'logs'; engine.logMode = 'live'; }, 'top:logs'],
-                [fresh ? 'REFRESHING...' : 'REFRESH CLUSTER', fresh, function () { engine.refreshAll(); }, 'refresh']];
-    var GB = 18, total = list.reduce(function (t, q) { return t + width(c, q[0], 24) + 2 * PAD; }, GB * (list.length - 1));
-    var x = BOX.x + BOX.w - total;
-    list.forEach(function (q) { x = button(c, x, q[0], q[1], q[2], q[3]) + GB; });
+    // butoanele sunt desenate in fundal (home_bg.js): aici doar zonele de atingere
+    c.target(666, 430, 248, 76, function () { engine.ui.tab = 'boards'; }, 'top:boards', 6);
+    c.target(995, 430, 249, 76, function () { engine.ui.tab = 'set'; }, 'top:set', 6);
+    c.target(1312, 430, 250, 76, function () { engine.ui.tab = 'logs'; engine.logMode = 'live'; }, 'top:logs', 6);
   };
 };
 module.exports.decodePng = decodePng;   // pentru teste
