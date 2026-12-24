@@ -74,17 +74,21 @@ var GC=null; try { if(typeof global.gc==='function') GC=global.gc; else { requir
 function diagAdd(m){ evAdd(m); try { DIAG_LINES.push(new Date().toISOString().slice(11,19) + ' ' + m); if(DIAG_LINES.length>220) DIAG_LINES.splice(0, DIAG_LINES.length-220); } catch(e){} }
 /* urme de pornire. logger -> ajunge in jurnalul tau (journalctl, descarcarea ta);
    plus /tmp si console. De scos dupa ce prinde cauza. */
-var dbgSec=0, dbgN=0;
+var dbgSec=0, dbgN=0, dbgQ=[], dbgT=null;
+/* un singur `logger` pentru mai multe mesaje: un proces pornit la fiecare mesaj insemna 5-6 procese chiar in timpul schimbarii de widget */
+function dbgFlush(){ dbgT=null; if(!dbgQ.length) return; var t=dbgQ.join(' | '); dbgQ=[];
+  try { var cp = require('child_process').execFile('logger', ['-t', 'BWCDBG', t], function(){}); if(cp && cp.on) cp.on('error', function(){}); } catch(e){} }
 function DBG(m){
   diagAdd(m);
   var sec=(Date.now()/1000)|0; if(sec!==dbgSec){ dbgSec=sec; dbgN=0; } if(++dbgN>5) return;   // `logger` porneste un proces per mesaj
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
-  try { var cp = require('child_process').execFile('logger', ['-t', 'BWCDBG', String(m)], function(){}); if(cp && cp.on) cp.on('error', function(){}); } catch(e){}
+  dbgQ.push(String(m).slice(0,300)); if(!dbgT){ dbgT=setTimeout(dbgFlush, 2000); if(dbgT.unref) dbgT.unref(); }
   try { console.error('BWCDBG ' + m); } catch(e){}
 }
 /* SINCRON (blocheaza pana scrie) - pentru handlerele de crash, ca stiva sa
    ajunga in jurnal INAINTE ca procesul sa moara. */
 function DBGSYNC(m){
+  dbgFlush();
   try { fs.appendFileSync('/tmp/bmwcodari_boot.log', new Date().toISOString() + ' ' + m + '\n'); } catch(e){}
   try { require('child_process').execFileSync('logger', ['-t', 'BWCDBG', String(m)]); } catch(e){}
 }
@@ -475,7 +479,7 @@ function startEngine(ctx){
     return { speed:ov('unit_speed',['kmh','mph'],ext.uSpeed), temp:ov('unit_temp',['c','f'],ext.uTemp), power:ov('unit_power',['hp','kw'],ext.uPower), dist:ov('unit_dist',['km','mi'],ext.uDist), press:ext.uPress||'bar' };
   }
   /* dupa schimbarea widgetului: cadrul nou a plecat cu `ms` de transfer in fata -> atunci apar textele si notificarea */
-  function widgetShown(ms){ if(engine.trip && engine.widgetPending) engine.trip.widget(widgetName()||('widget '+(engine.widgetIdx||0)), Date.now()-engine.widgetPending+ms); engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+1800 : 0; }
+  function widgetShown(ms){ if(engine.trip && engine.widgetPending) engine.trip.widget(widgetName()||('widget '+(engine.widgetIdx||0)), Date.now()-engine.widgetPending+ms); engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+2200 : 0; }
   function widgetHold(){ if(engine.widgetPending && !SW.busy() && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
@@ -525,6 +529,8 @@ function startEngine(ctx){
   var SW=require('./widget_swap.js')({ log:function(t){ DBG(t); },
     freeze:function(on){ if(gpu) gpu.frozen=on; },
     pending:function(){ return cr && cr.sock ? cr.sock.bufferSize : null; }, blocked:function(){ return !!(cr && cr.blocked); },
+    mark:function(){ var k=cr && cr.sock; return k && !cr.blocked && typeof k.bytesWritten==='number' ? k.bytesWritten : null; },   // tot ce e scris pana acum
+    left:function(mark){ var k=cr && cr.sock; return k ? Math.max(0, mark-(k.bytesWritten-k.bufferSize)) : null; },                // cat a mai ramas din el de plecat
     onFlip:function(){ lastKey=''; sigAt=0; releaseGpu(); if(engine.widgetPending) widgetShown(0); widgetMap(); } });
   /* textele si acele widgetului nou pleaca imediat, inaintea notificarii (desenarea ei poate tine cateva sute de ms) */
   function releaseGpu(){
@@ -1055,7 +1061,7 @@ function startEngine(ctx){
     if(safeLvl()) return r('warn','Pe ceasuri, in mod sigur '+safeLvl(), nm+' - dupa o oprire neasteptata');
     if(gpuOff) return r('warn','Pe ceasuri, fara placa video', String(gpuOff).slice(0,70));
     if(gpu && !gpu.live) return r('busy','Pornesc placa video', nm, 97);
-    var mi=Flight?Flight.memInfo():{};
+    var mi=memNow();
     if(mi.limit && mi.used && mi.used>mi.limit*0.95) return r('warn','Pe ceasuri, dar memoria e plina','aplicatiile folosesc '+mi.used+' din '+mi.limit+' MB - scoate aplicatiile nefolosite');
     return r('ok','Bordul este pe ceasuri', nm);
   };

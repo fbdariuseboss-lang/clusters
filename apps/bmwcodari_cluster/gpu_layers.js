@@ -397,6 +397,9 @@ var POP_FS = [
   'void main() { vec4 c = texture2D(u_src, v_uv); gl_FragColor = vec4(c.rgb, c.a * u_op); }'
 ].join('\n');
 var POP_FADE_MS = 250, POP_MAX = 1200000;       // octeti de asset; peste atat se injumatateste
+/* dupa ce urcam alta imagine, serviciul inca o arata pe cea veche cat o primeste; opacitatea (un numar) ajunge imediat.
+   Aparitia asteapta deci sa plece imaginea + POP_SETTLE_MS, cel mult POP_WAIT_MAX_MS */
+var POP_SETTLE_MS = 350, POP_WAIT_MAX_MS = 1500;
 
 /* deseneaza popup-ul (grupurile bifate + textul cu numele widgetului) intr-o imagine RGBA cu transparenta:
    o data pe negru si o data pe alb -> din diferenta iese alfa exact, oricum ar compune panza */
@@ -1014,7 +1017,9 @@ function createGpu(R, design, opts) {
   G.popState = function () { return pop.on ? (pop.ref ? 'gata ' + pop.rect.join('x') + ' a=' + pop.a.toFixed(2) : 'asteapta') : 'oprit'; };
   function popTick(sig, dt) {
     var want = !!(pop.on && sig.widget_notif && !R.widgetMuted(design, sig.widget)), name = String(sig.widget_name || '');
-    if (want && name !== pop.name && !cr.blocked) {
+    /* imaginea noua se urca numai cat popup-ul e stins, si de preferat din timp: cat widgetul nou e inca pe drum */
+    var soon = !want && pop.on && sig.widget_hold && sig.widget > 0 && name && !R.widgetMuted(design, sig.widget);
+    if ((want || soon) && name !== pop.name && pop.a === 0 && !cr.blocked) {
       var t = Date.now(), bm = pop.cache[name];
       if (bm === undefined) {
         if (!pop.tmp) pop.tmp = new cv.constructor(W, H);
@@ -1031,10 +1036,15 @@ function createGpu(R, design, opts) {
         cr.uniform(pop.ref, 'u_op', [pop.a]); pop.sent = pop.a;
         cr.pixels(pop.src, null, bm.img.data); cr.bind(pop.ref, 'u_src', pop.src);
       } else cr.pixels(pop.src, null, bm.img.data);
-      pop.name = name; G.sent += 2;
+      pop.name = name; G.sent += 2; pop.upAt = Date.now(); pop.landAt = 0; pop.wait = true;
       log('popup "' + name + '" ' + bm.w + 'x' + bm.h + ' in ' + (Date.now() - t) + 'ms');
     }
-    var target = want && pop.ref && pop.name === name ? 1 : 0, step = Math.min(60, dt) / POP_FADE_MS;
+    if (pop.wait) {
+      var now = Date.now();
+      if (cr.blocked || (cr.sock && cr.sock.bufferSize > 0)) pop.landAt = 0; else if (!pop.landAt) pop.landAt = now;
+      if ((pop.landAt && now - pop.landAt >= POP_SETTLE_MS) || now - pop.upAt >= POP_WAIT_MAX_MS) pop.wait = false;
+    }
+    var target = want && pop.ref && !pop.wait && pop.name === name ? 1 : 0, step = Math.min(60, dt) / POP_FADE_MS;
     pop.a = target > pop.a ? Math.min(target, pop.a + step) : Math.max(target, pop.a - step);
     if (pop.ref && pop.sent !== pop.a && !cr.blocked && (pop.a === target || Math.abs(pop.a - pop.sent) >= 0.04)) { cr.uniform(pop.ref, 'u_op', [Math.round(pop.a * 100) / 100]); pop.sent = pop.a; G.sent++; }
   }
