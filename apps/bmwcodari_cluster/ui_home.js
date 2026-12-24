@@ -7,7 +7,7 @@ var W = 1600, H = 520, PER = 3;
 var BOX = { x: 752, y: 101, w: 830, h: 264 };      // chenarul listei din mockup: randul nu iese din el
 var GAP = 14, CW = 247, CH = 93;                    // previzualizare 8:3
 var PAD = 24;                                       // spatiul din stanga/dreapta textului intr-un buton
-var CAR = { x: 70, y: 90, w: 480, h: 258 };            // locul pozei, deasupra textului "M CLUSTERS" din fundal
+var CAR = { x: 182, y: 166, w: 320, h: 170 };          // locul pozei: in banda oblica din fundal, deasupra textului "M CLUSTERS"
 var INK = [244, 246, 247, 255], MUT = [148, 163, 190, 255], CYAN = [0, 190, 255, 255], RED = [214, 45, 20, 255],
     GLASS = [5, 12, 30, 205], DARK = [0, 0, 0, 255], EDGE = [110, 140, 190, 90], WHITE = [255, 255, 255, 255];
 
