@@ -19,7 +19,7 @@ module.exports = function (o) {
     function end(how) { note('#' + s.n + ' ' + how + ' dupa ' + age() + ' ms'); var h = s.hid; s = null; done++; o.freeze(false); if (h) h.drop(); }
     /* stratul ascuns a ajuns: apare, si abia acum trimitem cadrul intreg */
     function reveal() {
-        s.stage = 'sharp'; s.out = 0; s.t1 = now();   // limita de blocaj porneste din nou
+        s.stage = 'sharp'; s.out = 0; s.mark = null; s.bytes = 0; s.t1 = now();   // limita de blocaj porneste din nou
         note('#' + s.n + ' apare dupa ' + age() + ' ms (strat ascuns)');
         o.freeze(false);
         s.hid.show();                       // main trimite cadrul intreg si spune cat are
@@ -65,6 +65,13 @@ module.exports = function (o) {
     M.tick = function (blocked) {
         if (!s || (s.stage !== 'load' && s.stage !== 'sharp')) return;
         var src = s.stage === 'load' && s.hid ? s.hid.pending : o.pending, q = src ? src() : null;
+        /* in mers, dupa cadrul intreg pleaca mereu altele si coada nu se mai goleste (2-10 s in care BC era ignorat):
+           urmarim doar octetii pana la sfarsitul cadrului intreg (semnul pus de o.mark) */
+        if (s.stage === 'sharp' && s.bytes && o.mark) {
+            if (s.mark == null) s.mark = o.mark();             // cadrul astepta in client (socket plin): semnul vine dupa
+            var left = s.mark == null ? null : o.left(s.mark);
+            if (left != null) { q = left; blocked = false; }
+        }
         if (q == null) { if (blocked || now() < s.due) return; }
         else if (s.bytes) {
             if (blocked || q > 0) { s.out = 0; return; }
@@ -78,7 +85,7 @@ module.exports = function (o) {
     };
 
     /* cat are de trimis cadrul intreg, dupa aparitia stratului ascuns (pentru cand socketul nu spune) */
-    M.base = function (bytes, rate) { if (s && s.stage === 'sharp') { s.bytes = bytes; s.due = now() + Math.round(bytes / Math.max(1, rate)) + MARGIN_MS; } };
+    M.base = function (bytes, rate) { if (s && s.stage === 'sharp') { s.bytes = bytes; s.due = now() + Math.round(bytes / Math.max(1, rate)) + MARGIN_MS; s.mark = o.mark ? o.mark() : null; } };
 
     M.abort = function (why) { if (s) end('intrerupt (' + why + ')'); };
 

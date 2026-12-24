@@ -460,7 +460,7 @@ function startEngine(ctx){
       if(ext.mProg!==p){ diagAdd('cutie program: '+(ext.mProg||'-')+' -> '+p+' (raw '+JSON.stringify(raw)+')'); ext.mProg=p; }
     } },
     /* MOTORIZAREA masinii (VehicleTypes.TypeEngine) - pentru "RECOMANDAT!" pe bordurile facute pentru ea */
-    'de.bmw.infotainment.vehicle.Vehicle2': { 'statusVehiclePartType': function(v){ if(v) motorFeed(v.typeEngine); }, '$pollMs':10000 },
+    'de.bmw.infotainment.vehicle.Vehicle2': { 'statusVehiclePartType': function(v){ if(v) motorFeed(v.typeEngine); }, 'statusNumberCheckControlMessageDisplay': ccFeed, '$pollMs':10000 },
     'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ parseUnits(v); }, '$pollMs':10000 }
   };
 
@@ -588,6 +588,29 @@ function startEngine(ctx){
   var curQuant = quantOn() ? QUANT_FLUID : null;
   // "fluid" = cuantizare + fundal static cache (castig mare pe borduri cu imagini, ~0.2% diferenta pe varful acului);
   // "exact" = nimic din astea -> identic la pixel cu randarea completa, dar mai lent.
+  /* NOTIFICARE CHECK CONTROL (Vehicle2 statusNumberCheckControlMessageDisplay > 0): decupajele bifate "doar la
+     notificare" (cutout.ccOnly) devin transparente cat timp e mesajul, apoi bordul revine. Fara recompunere: se
+     recompun si se trimit doar pixelii zonei (plus doi uniformi pe straturile GPU). */
+  var CC={ on:false, t:null, shown:'', d:null, rects:null, gpu:null };
+  function ccHoles(){ var d=engine.curDesign, c=d&&d.cutouts; return c ? c.filter(function(r){ return r&&r.ccOnly; }) : []; }
+  function ccApply(){
+    var d=engine.curDesign, holes=CC.on ? ccHoles() : [], want=holes.length ? d.id : '';
+    if(want!==CC.shown || (want && CC.d!==d)){
+      Object.defineProperty(d, '_cc', { value:!!want, writable:true, configurable:true, enumerable:false });   // neenumerabil: nu schimba amprenta bordului
+      var boxes=ccHoles().map(function(r){ var b=R.cutBounds(r); return { x0:b.x, y0:b.y, x1:b.x+b.w, y1:b.y+b.h }; });
+      incrState.extra=boxes; lastKey='';
+      CC.rects=want ? boxes.map(function(b){ return { x:b.x0, y:b.y0, w:b.x1-b.x0, h:b.y1-b.y0 }; }) : null;
+      CC.shown=want; CC.d=d; CC.gpu=null;
+    }
+    if(gpu && gpu.live && CC.gpu!==gpu){ gpu.ccHole(CC.rects); CC.gpu=gpu; }
+  }
+  function ccFeed(v){
+    var n=(v && typeof v==='object') ? v[Object.keys(v)[0]] : v; n=Number(n);
+    var on=n>0 && n<65534;
+    if(CC.t){ clearTimeout(CC.t); CC.t=null; }
+    function set(x){ if(CC.on===x) return; CC.on=x; diagAdd('check control: '+(x?'mesaj '+n:'inchis')); renderNow(); }
+    if(on) set(true); else CC.t=setTimeout(function(){ CC.t=null; set(false); }, 300);   // intre doua mesaje nu clipim
+  }
   function newIncr(){ var s={ asyncDecode:true }; if(curQuant){ s.quant=curQuant; s.staticCache=true; s.freeStatic=true; } return s; }   // freeStatic: elibereaza fundalurile mari din memorie dupa ce sunt coapte (anti-OOM)
   var incrState=newIncr(), lastKey='', fullIn=0;
   // telemetrie lag: separa timpul de RANDARE (CPU) de cel de TRIMITERE (socket spre cluster) ca sa
@@ -680,6 +703,7 @@ function startEngine(ctx){
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && (!gpu || gpu.live || gpu.failed)) fade.go();
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
+      ccApply();
       var sig=liveSig();
       // PREGATIRE PE BUCATI (anti-crash watchdog): compunerea completa a bordului (~2s) ar bloca bucla.
       // O facem in pasi de ~90ms; pana e gata nu trimitem nimic (bucla respira -> watchdog multumit).

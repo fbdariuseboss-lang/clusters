@@ -248,7 +248,7 @@ function covered(bar, above, cutouts, R) {
   function box(x, y, w, h) { return [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; }
   var a = box(bar.cx || 0, bar.cy || 0, bar.width || 0, bar.height || 0);
   function hits(b) { return b[0] < a[2] && b[2] > a[0] && b[1] < a[3] && b[3] > a[1]; }
-  if ((cutouts || []).some(function (r) { return r && hits([r.x, r.y, r.x + r.w, r.y + r.h]); })) return true;
+  if ((cutouts || []).some(function (r) { return r && !r.ccOnly && hits([r.x, r.y, r.x + r.w, r.y + r.h]); })) return true;
   return above.some(function (n) {
     if (n.visible === false || n.type === 'mbar' || !hits(box(n.cx || 0, n.cy || 0, n.width || 0, n.height || 0))) return false;
     return pixelsOnBar(R, bar, n) !== false;    // necunoscut -> il consideram acoperit, ca inainte
@@ -494,7 +494,7 @@ function shiftCandidate(R, design, leaves, notif) {
   if (!lights.length || lights.length > SHIFT_MAX) return null;
   var box = [1e9, 1e9, -1e9, -1e9], mine = lights.map(function (l) { return l.leaf; });
   mine.forEach(function (n) { var b = boxOf(n); box = [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])]; });
-  if ((design.cutouts || []).some(function (r) { return r && overlaps(box, [r.x, r.y, r.x + r.w, r.y + r.h]); })) return null;
+  if ((design.cutouts || []).some(function (r) { return r && !r.ccOnly && overlaps(box, [r.x, r.y, r.x + r.w, r.y + r.h]); })) return null;
   for (var k = leaves.indexOf(mine[0]) + 1; k < leaves.length; k++) if (mine.indexOf(leaves[k]) < 0 && leaves[k].visible !== false && overlaps(box, boxOf(leaves[k]))) return null;
   return { lights: lights, box: box };
 }
@@ -637,7 +637,7 @@ function createGpu(R, design, opts) {
   function sendBar(p, i) {
     var q = p.quad, g = p.geom, e = R.effective(getSig(), p.leaf), st = R.mbar.style(p.hz ? R.mbar.vert(e, 0, 0) : e);
     var org = p.hz ? { x: 0, y: 0 } : q;   // orizontala: punctele sunt deja in coordonatele barei
-    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: BAR_FS });
+    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: fsOf(BAR_FS) });
     p.ref = ref; p.srcRef = 0; p.maskRef = 0;
     if (!ref) return false;
     var a = packEdge(g.a, org), b = packEdge(g.b, org);
@@ -866,7 +866,7 @@ function createGpu(R, design, opts) {
     if (p.base) { if (!p.baseA) return false; p.baseA.copy(m); used = true; }
     var omax = 0; if (p.occ) for (k = 0; k < n; k++) if (p.occ[k] > omax) omax = p.occ[k];
     if (p.occ && (p.base || omax >= 40)) { for (k = 0; k < n; k++) if (p.occ[k]) { m[k] = Math.round(m[k] * (255 - p.occ[k]) / 255); used = true; } }
-    var holes = (design.cutouts || []).slice();
+    var holes = (design.cutouts || []).filter(function (r) { return r && !r.ccOnly; });
     if (design._stripTop != null) holes.push({ x: 0, y: design._stripTop, w: W, h: H - design._stripTop });
     var cov = null;
     holes.forEach(function (r) {
@@ -921,7 +921,7 @@ function createGpu(R, design, opts) {
     var c = p.cl, q = p.quad, a = p.atlas, mask = (p.mask && LEVELS[G.level].occ >= 0) ? shrink(p.mask, LEVELS[G.level].occ) : null, pm = mask ? pad4(mask) : null;
     var font = c.asset({ target: 'panel', format: 'r8', w: a.w, h: a.h, sampling: 'bilinear' });
     var maskRef = mask ? c.asset({ target: 'panel', format: 'r8', w: pm.img.w, h: pm.img.h, sampling: 'bilinear' }) : 0;
-    var ref = c.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: TEXT_FS });
+    var ref = c.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: q.x, y: q.y, w: q.w, h: q.h, fs: fsOf(TEXT_FS) });
     p.srcRef = font; p.maskRef = maskRef; p.ref = ref;
     if (!font || !ref || (mask && !maskRef)) return false;
     c.pixels(font, null, a.data); c.bind(ref, 'u_font', font);
@@ -944,7 +944,7 @@ function createGpu(R, design, opts) {
   function sendShift(p, i) {
     var q = p.quad;
     var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: p.src.w, h: p.src.h, sampling: 'bilinear' });
-    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 65, x: q.x, y: q.y, w: q.w, h: q.h, fs: SHIFT_FS });
+    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 65, x: q.x, y: q.y, w: q.w, h: q.h, fs: fsOf(SHIFT_FS) });
     p.srcRef = srcRef; p.maskRef = 0; p.ref = ref;
     if (!srcRef || !ref) return false;
     cr.pixels(srcRef, null, p.src.data); cr.bind(ref, 'u_src', srcRef);
@@ -962,6 +962,30 @@ function createGpu(R, design, opts) {
     for (var i = 0; i < SHIFT_MAX; i++) { var l = p.shift.lights[i]; v.push(l ? +al[l.unit] || 0 : 0); }
     cr.uniform(p.ref, 'u_a', v, { type: 'vec4' }); p.key = key; G.sent++;
   }
+  /* notificare Check Control: zonele se sterg din straturile GPU cu doi uniformi (fara texturi noi).
+     Shaderul primeste liniile doar pe bordurile care au un astfel de decupaj. */
+  function hasCc() { return (design.cutouts || []).some(function (r) { return r && r.ccOnly; }); }
+  function fsOf(fs) {
+    if (!hasCc()) return fs;
+    return fs.replace('void main() {', 'uniform vec4 u_hole, u_hole2;\nvoid main() {\n' +
+      '    if ((v_uv.x > u_hole.x && v_uv.x < u_hole.z && v_uv.y > u_hole.y && v_uv.y < u_hole.w) ||\n' +
+      '        (v_uv.x > u_hole2.x && v_uv.x < u_hole2.z && v_uv.y > u_hole2.y && v_uv.y < u_hole2.w)) { gl_FragColor = vec4(0.0); return; }');
+  }
+  function applyHole() {
+    if (!hasCc()) return;
+    pieces.forEach(function (p) {
+      if (!p.ref) return;
+      var q = p.quad, h = [];
+      (G.hole || []).forEach(function (r) {
+        var a = [(r.x - q.x) / q.w, (r.y - q.y) / q.h, (r.x + r.w - q.x) / q.w, (r.y + r.h - q.y) / q.h];
+        if (a[2] <= 0 || a[0] >= 1 || a[3] <= 0 || a[1] >= 1) return;
+        if (h.length < 2) h.push(a); else h[1] = [Math.min(h[1][0], a[0]), Math.min(h[1][1], a[1]), Math.max(h[1][2], a[2]), Math.max(h[1][3], a[3])];
+      });
+      var c = p.cl || cr;
+      c.uniform(p.ref, 'u_hole', h[0] || [0, 0, 0, 0]); c.uniform(p.ref, 'u_hole2', h[1] || [0, 0, 0, 0]);
+    });
+  }
+  G.ccHole = function (rects) { G.hole = rects; try { applyHole(); } catch (e) { log('decupaj notificare GPU: ' + (e && e.message || e)); } };
   function send() {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
@@ -982,7 +1006,7 @@ function createGpu(R, design, opts) {
       var mask = (p.mask && times >= 0) ? shrink(p.mask, times) : null;
       var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: src.w, h: src.h, sampling: 'bilinear' });
       var pm = mask ? pad4(mask) : null, maskRef = mask ? cr.asset({ target: 'panel', format: 'r8', w: pm.img.w, h: pm.img.h, sampling: 'bilinear' }) : 0;
-      var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: p.quad.x, y: p.quad.y, w: p.quad.w, h: p.quad.h, fs: FS });
+      var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 51 + i, x: p.quad.x, y: p.quad.y, w: p.quad.w, h: p.quad.h, fs: fsOf(FS) });
       p.srcRef = srcRef; p.maskRef = maskRef; p.ref = ref;
       if (!srcRef || !ref || (mask && !maskRef)) return G.fail('creare refuzata local pentru "' + p.name + '"');
       cr.pixels(srcRef, null, src.data);

@@ -1431,7 +1431,7 @@ module.exports = function (CanvasMod) {
         st._pi++; st._uready=false; st._by=-1;
         if(st._pi<n && Date.now()>=deadline) return false;
       }
-      maskRegion(st._bgbuf,design,0,0,cv.w,cv.h); st.bg=st._bgbuf; _tmpC=null;
+      maskRegion(st._bgbuf,design,0,0,cv.w,cv.h,true); st.bg=st._bgbuf; _tmpC=null;
       st._phase='compose'; st._ci=0; st._by=-1; st._composeInit=false;
       if(Date.now()>=deadline) return false;
     }
@@ -1593,6 +1593,7 @@ module.exports = function (CanvasMod) {
         var hn=String(units[j][0].name||units[j][0].type).slice(0,22); st.hot=st.hot||{}; st.hot[hn]=(st.hot[hn]||0)+1;   // pentru loguri
       }
     }
+    if(st.extra){ dirties.push.apply(dirties, st.extra); st.extra=null; }   // zone de recompus cerute din afara (decupajul de notificare)
     if(!dirties.length) return { full:false, rects:[] };
     mergeRects(dirties, 8, 24);
     // normalizeaza + arie totala
@@ -1618,7 +1619,7 @@ module.exports = function (CanvasMod) {
       if(!st._bgbuf || st._bgbuf.w!==cv.w || st._bgbuf.h!==cv.h) st._bgbuf=new CanvasMod.Canvas(cv.w, cv.h);
       st._bgbuf.unclip(); st._bgbuf.clear(bg);
       for(var sb=0;sb<n;sb++){ if(!st.dyn[sb]) drawUnit(st._bgbuf, sig, units[sb]); }
-      maskRegion(st._bgbuf, design, 0, 0, cv.w, cv.h);
+      maskRegion(st._bgbuf, design, 0, 0, cv.w, cv.h, true);
       st.bg=st._bgbuf;
       /* MEMORIE (MGU slab, OOM): imaginile folosite DOAR de straturi STATICE sunt deja "coapte" in
          st.bg -> nu le mai desenam niciodata separat (regiunile se refac din st.bg). Le scoatem din
@@ -1734,11 +1735,11 @@ module.exports = function (CanvasMod) {
       for(var x=x0;x<x1;x++,bi+=4){ var c=_cutRow[x-x0]; if(c<=0) continue;
         if(c>=0.999){ buf[bi]=0;buf[bi+1]=0;buf[bi+2]=0;buf[bi+3]=0; } else buf[bi+3]=Math.round(buf[bi+3]*(1-c)); } }
   }
-  function maskRegion(cv, design, cx0, cy0, cx1, cy1){
+  function maskRegion(cv, design, cx0, cy0, cx1, cy1, noCc){
     var W=cv.w, H=cv.h, buf=cv.d;
     if(cx0==null){ cx0=0; cy0=0; cx1=W; cy1=H; }
     var cs=design&&design.cutouts;
-    if(cs) for(var k=0;k<cs.length;k++){ var r=cs[k]; if(!r) continue;
+    if(cs) for(var k=0;k<cs.length;k++){ var r=cs[k]; if(!r||(r.ccOnly&&(noCc||!design._cc))) continue;   // ccOnly: decupat doar cat e o notificare (design._cc), niciodata in fundalul cache
       if(r.shape && r.shape!=='rect'){ applyCut(buf, W, H, r, cx0, cy0, cx1, cy1); continue; }
       var x0=Math.round(r.x), y0=Math.round(r.y);
       zeroRect(buf, W, H, x0, y0, x0+Math.round(r.w), y0+Math.round(r.h), cx0, cy0, cx1, cy1);
@@ -1767,7 +1768,7 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  return { steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, cutBounds: cutBounds, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad, vert: mbarVert }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; },
     loadCarPhoto: loadCarPhoto, drawCarPhoto: drawCarPhoto,
     setCarPhoto: function(dataUrl){ _carPhotoSrc=dataUrl||null; _carStamp=null; } };
