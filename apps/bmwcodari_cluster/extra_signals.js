@@ -27,11 +27,12 @@ module.exports=function(deps){
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
 
-  /* ---- BC (capatul manetei de semnalizare): 64 cat e apasat ---- */
+  /* ---- BC (capatul manetei de semnalizare): bitul 64 cat e apasat; 1/2/4/8 = semnalizarea, deci cu semnal vine ex. 72 ---- */
   function onStalk(v){
     var x=find(v,'operationColumnStalks'); if(x===undefined) return;
     if(bc.seen.length<8 && bc.seen.indexOf(x)<0){ bc.seen.push(x); deps.note('BC maneta valoare noua: '+x); }
-    if(x===64 && bc.last!==64 && Date.now()-bc.at>300){ bc.at=Date.now(); bc.presses++; deps.next(); }
+    var down=function(n){ return n>0 && n<128 && (n&64)!==0; };   // 255 = valoare invalida
+    if(down(x) && !down(bc.last) && Date.now()-bc.at>300){ bc.at=Date.now(); bc.presses++; deps.next(); }
     bc.last=x;
   }
 
