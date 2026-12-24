@@ -908,7 +908,7 @@ function createGpu(R, design, opts) {
       pop.name = name; G.sent += 2;
       log('popup "' + name + '" ' + bm.w + 'x' + bm.h + ' in ' + (Date.now() - t) + 'ms');
     }
-    var target = want && pop.ref ? 1 : 0, step = Math.min(60, dt) / POP_FADE_MS;
+    var target = want && pop.ref && pop.name === name ? 1 : 0, step = Math.min(60, dt) / POP_FADE_MS;
     pop.a = target > pop.a ? Math.min(target, pop.a + step) : Math.max(target, pop.a - step);
     if (pop.ref && pop.sent !== pop.a && !cr.blocked && (pop.a === target || Math.abs(pop.a - pop.sent) >= 0.04)) { cr.uniform(pop.ref, 'u_op', [Math.round(pop.a * 100) / 100]); pop.sent = pop.a; G.sent++; }
   }

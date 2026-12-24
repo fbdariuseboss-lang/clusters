@@ -516,7 +516,30 @@ function startEngine(ctx){
   var SW=require('./widget_swap.js')({ log:function(t){ DBG(t); },
     freeze:function(on){ if(gpu) gpu.frozen=on; },
     pending:function(){ return cr && cr.sock ? cr.sock.bufferSize : null; }, blocked:function(){ return !!(cr && cr.blocked); },
-    onFlip:function(){ lastKey=''; sigAt=0; if(engine.widgetPending) widgetShown(0); widgetMap(); } });
+    onFlip:function(){ lastKey=''; sigAt=0; releaseGpu(); if(engine.widgetPending) widgetShown(0); widgetMap(); } });
+  /* textele si acele widgetului nou pleaca imediat, inaintea notificarii (desenarea ei poate tine cateva sute de ms) */
+  function releaseGpu(){
+    if(!gpu || !gpu.live) return;
+    var p=engine.widgetPending; engine.widgetPending=0; sigAt=0;
+    try { gpu.tick(); } finally { engine.widgetPending=p; sigAt=0; }
+  }
+  /* cele doua moduri de schimbare a widgetului (setarea widget_mode) */
+  var CURTAIN=require('./widget_curtain.js')({ log:function(t){ DBG('widget: '+t); }, connect:function(){ return new ClusterRender(ctx.spec.id+'_3', DEFAULT_PATH); } });
+  function hiddenMode(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('widget_mode'))!=='optimizat'; } catch(e){ return true; } }
+  /* schimbare de widget cu strat ascuns: in loc de cadrul intreg urcam intai stratul; cadrul pleaca dupa ce stratul apare */
+  function hideSwap(src, rects, rate){
+    if(SW.stage()!=='render' || !hiddenMode() || !rects || !rects.length || !(gpu&&gpu.live)) return false;
+    var h=CURTAIN.prepare(src, rects, W, H);
+    if(!h) return false;
+    SW.sent(h.bytes, rate, { pending:h.pending, drop:h.drop, show:function(){
+      h.show(); releaseGpu(); if(engine.widgetPending) widgetShown(0); sigAt=0; lastKey='';
+      var pk=packRects(src, rects); cr.pixels(layer, rects, pk); ST.parts++; ST.bytes+=pk.length;
+      SW.base(pk.length, rate); nextAllowed=Date.now()+Math.round(pk.length/rate);
+      widgetMap();
+    } });
+    ST.bytes+=h.bytes;
+    return true;
+  }
 
   /* CUTIA NEAGRA (patratul negru care apare pe borduri custom, pe masini M / G22):
      BMW deseneaza cutia neagra (pozitia veche masurata: x1406..1597, y342..419, chiar DOUA pe M/G22)
@@ -687,6 +710,7 @@ function startEngine(ctx){
       var src=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
       var tp=Date.now(), nbytes=0;
       var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
+      if(!res.full && hideSwap(src, res.rects, rate)){ lastKey=key; ST.frames++; ST.sumMs+=tRender; return; }
       if(res.full){                                 // primul cadru / bord nou -> trimite tot
         cr.pixels(layer, null, src); fullIn=900; ST.fulls++; engine.sentFull=true; nbytes=src.length;
       } else if(!(gpu&&gpu.live) && --fullIn<=0){    // resync periodic rar (doar calea veche; un cadru de 5.5MB = sacadare)
@@ -704,6 +728,7 @@ function startEngine(ctx){
         try { gpu.upload(cr, liveSig); }
         catch(e){ if(gpu) gpu.fail('upload: '+(e&&e.message||e)); }   // altfel s-ar reincerca la nesfarsit
         opTime('urcare_gpu', Date.now()-tUp);
+        if(hiddenMode() && engine.widgetCount()) CURTAIN.warm();
       }
       lastKey=key;
       SW.sent(nbytes, rate);                        // nimic daca nu e in curs o schimbare de widget
@@ -752,6 +777,7 @@ function startEngine(ctx){
     engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
     sigAt=0; engine.notifUntil=0; engine.notifFrom=0; engine.widgetPending=Date.now();   // notificarea porneste abia dupa ce widgetul a plecat spre ecran
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
+    if(hiddenMode()) CURTAIN.warm();
     if(layer && cr && cr.ready) SW.start(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget', why); else widgetMap();
     return true;
   };
@@ -1454,7 +1480,7 @@ function startEngine(ctx){
     cr.on('ready', function(){
       try {
         // o SINGURA data: la reconectare clientul isi reface singur straturile (altfel +11MB la fiecare reconectare)
-        if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:50, x:0, y:0, w:W, h:H, iw:W, ih:H, backing:Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) });
+        if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:49, x:0, y:0, w:W, h:H, iw:W, ih:H, backing:Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) });
         wazeHeld=0; mapHidden=false;
         engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
