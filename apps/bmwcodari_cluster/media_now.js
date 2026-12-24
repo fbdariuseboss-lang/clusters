@@ -73,13 +73,27 @@ module.exports=function(deps){
 
   /* Coperta e recitita din 5 in 5 secunde. Aceeasi imagine NU se mai decodeaza (JPEG in JavaScript = zeci de ms pe PC,
      spre o secunda pe masina) si nu se mai redeseneaza / retrimite la ceasuri. */
+  var cache=[], pend=null, decodedAt=0;
+  function keep(c){ var i=cache.indexOf(c); if(i>=0) cache.splice(i,1); cache.push(c); while(cache.length>2){ var old=cache.shift(); if(old!==cover) deps.R.dropImage(old.key); } }
   function setCover(buf){
     try {
-      var img=null, sum=require('crypto').createHash('md5').update(buf).digest('hex');
-      if(cover && cover.sum===sum) return;
-      var t0=Date.now();
+      var sum=require('crypto').createHash('md5').update(buf).digest('hex');
+      if(cover && cover.sum===sum){ pend=null; return; }
+      for(var i=0;i<cache.length;i++) if(cache[i].sum===sum){ cover=cache[i]; keep(cover); pend=null; return; }
+      if(!pend || pend.sum!==sum) pend={ buf:buf, sum:sum, at:Date.now() };
+      decodePending();
+    } catch(e){ why='coperta: '+String(e&&e.message||e).slice(0,80); }
+  }
+  /* decodam abia cand un strat cu coperta chiar e pe ecran (alt widget = nu) si cel mult o data la 3 s */
+  function decodePending(){
+    if(!pend || (deps.wanted && !deps.wanted()) || Date.now()-decodedAt<3000) return;
+    var p=pend; pend=null; decode(p.buf, p.sum);
+  }
+  function decode(buf, sum){
+    try {
+      var img=null, t0=decodedAt=Date.now();
       if(buf[0]===0xFF && buf[1]===0xD8){
-        var j=require('./jpeg.js')(buf, { useTArray:true, formatAsRGBA:true, maxResolutionInMP:9, maxMemoryUsageInMB:64, tolerantDecoding:true });
+        var j=require('./jpeg.js')(buf, { useTArray:true, formatAsRGBA:true, maxResolutionInMP:9, maxMemoryUsageInMB:64, tolerantDecoding:true, targetSide:SIDE*0.9 });
         img=shrink(j.data, j.width, j.height);
       } else if(buf[0]===0x89 && buf[1]===0x50){
         var url='data:image/png;base64,'+buf.toString('base64'), R=deps.R;
@@ -87,17 +101,16 @@ module.exports=function(deps){
         var d=R.decodePNG(url); if(d){ d=R.fullImage(d); img=shrink(d.data,d.w,d.h); } R.dropImage(url);
       }
       if(!img){ why='format necunoscut '+buf.slice(0,4).toString('hex'); return; }
-      if(cover) deps.R.dropImage(cover.key);
-      cover={ key:'cover:'+(++coverN), img:img, sum:sum }; why='ok '+img.w+'x'+img.h;
+      cover={ key:'cover:'+(++coverN), img:img, sum:sum }; keep(cover); why='ok '+img.w+'x'+img.h;
       if(deps.op) deps.op('coperta', Date.now()-t0);
     } catch(e){ why='decodare: '+String(e&&e.message||e).slice(0,80); }
   }
-  function dropCover(){ if(cover){ deps.R.dropImage(cover.key); cover=null; } }
+  function dropCover(){ cover=null; }   // ramane in cache: aceeasi imagine (acelasi album) nu se mai decodeaza
 
   /* piesa noua: coperta veche nu mai e valabila */
   function changed(){
     var s=song()+'|'+artist(); if(s===lastSong) return;
-    lastSong=s; dropCover(); filePath=null; prog=null; fromPlayer();   // timpul vechi nu mai e al piesei noi
+    lastSong=s; dropCover(); if(pend && Date.now()-pend.at>2000) pend=null; filePath=null; prog=null; fromPlayer();   // timpul vechi nu mai e al piesei noi
   }
 
   function onMeta(v){
@@ -159,6 +172,7 @@ module.exports=function(deps){
   };
   M.fill=function(o){
     function cut(s){ return s.length>40 ? s.slice(0,38).trim()+'...' : s; }
+    decodePending();
     o.melodie=cut(song()); o.artist=cut(artist()); o.album=cut(hmi.album); o.cover_src=null;
     var el=prog?elapsed():0; o.media_trecut=prog?Math.floor(el):NaN; o.media_total=prog?Math.floor(prog.tot):NaN;
     o.media_ramas=prog?o.media_total-o.media_trecut:NaN; o.media_progres=prog?el/prog.tot*100:0;

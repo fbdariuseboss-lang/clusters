@@ -255,20 +255,54 @@ function speedTest(done) {
   step();
 }
 
+/* root ssh: doar o incercare de conectare TCP pe portul 22, local. Nu dovedeste ca merge cheia root,
+   doar ca ceva asculta pe 22 (semn ca unealta de SSH root e activa). Niciun login, doar citire. */
+function sshCheck(done) {
+  var net = require('net'), finished = false, sock;
+  function finish(ok, why) {
+    if (finished) return; finished = true;
+    try { if (sock) sock.destroy(); } catch (e) {}
+    lines.push('NOU SSH: root ssh=' + (ok ? 'true' : 'false') + ' (portul 22 local ' + (ok ? 'raspunde' : 'nu raspunde' + (why ? ' (' + why + ')' : '')) + ')');
+    done();
+  }
+  try {
+    sock = net.connect({ host: '127.0.0.1', port: 22 });
+    sock.setTimeout(800);
+    sock.on('connect', function () { finish(true); });
+    sock.on('timeout', function () { finish(false, 'timeout'); });
+    sock.on('error', function (e) { finish(false, e.code || e.message); });
+  } catch (e) { finish(false, e.code || e.message); }
+}
+
+/* poza masinii: doar citire, niciun SSH de-aici -- spune daca fisierul pus de extract-car-image
+   chiar a ajuns in datele aplicatiei, si de ce lipseste cand lipseste. */
+function carPhotoCheck(file) {
+  if (!file) { lines.push('NOU MASINA-POZA: nefolosit (fara cale de fisier)'); return; }
+  try {
+    var fs = require('fs'), st = fs.statSync(file);
+    lines.push('NOU MASINA-POZA: gasita (' + Math.round(st.size / 1024) + ' KB, ' + st.mtime.toISOString().slice(0, 16).replace('T', ' ') + ')');
+  } catch (e) {
+    lines.push('NOU MASINA-POZA: NU FUNCTIONEAZA -- lipseste ' + file + ' (' + (e.code || e.message) + '); ruleaza extract-car-image pe aceasta masina');
+  }
+}
+
 function run(o) {
   o = o || {};
   lines = [];
   hwInfo(o.root).forEach(function (l) { lines.push(l); });
   if (o.renderer) lines.push(('NOU HW: afisare ceasuri: ' + JSON.stringify(o.renderer)).slice(0, 150));
+  carPhotoCheck(o.carPhoto);
   try {
     var m = openModel(o.proc || '/proc');
     lines.push('NOU MASINA: procese HmiMain=' + m.hmi + (m.denied ? ' (' + m.denied + ' fara acces)' : '') + ' | fisiere model deschise=' + m.found.length);
     m.found.slice(0, 4).forEach(function (p) { try { probeFile(p); } catch (e) { lines.push('NOU MASINA: ' + p + ': ' + (e.code || e.message)); } });
   } catch (e) { lines.push('NOU MASINA: nu pot citi procesele (' + (e.code || e.message) + ')'); }
   try { paint(o.paintDirs || PAINT_DIRS, o.coding || '/dev/shm/rawcodingdata'); } catch (e) { lines.push('NOU MASINA: vopsea: ' + (e.code || e.message)); }
-  speedTest(function (out) {
-    out.forEach(function (l) { lines.push(l); });
-    diskSearch(o, function () { catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done); });
+  sshCheck(function () {
+    speedTest(function (out) {
+      out.forEach(function (l) { lines.push(l); });
+      diskSearch(o, function () { catalogKm(o.catalog || '/etc/oap/someip/someip-interfaces.json', o.done); });
+    });
   });
   return lines;
 }

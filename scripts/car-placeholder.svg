@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320">
+<defs>
+  <linearGradient id="paint" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#e9eef4"/><stop offset="0.38" stop-color="#b9c2cd"/><stop offset="0.55" stop-color="#7d8896"/><stop offset="0.72" stop-color="#a3adba"/><stop offset="1" stop-color="#3d4553"/>
+  </linearGradient>
+  <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#3a4d68"/><stop offset="0.45" stop-color="#131c2b"/><stop offset="1" stop-color="#070b12"/>
+  </linearGradient>
+  <radialGradient id="rim" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#2a303b"/><stop offset="0.75" stop-color="#151a22"/><stop offset="1" stop-color="#8f99a8"/>
+  </radialGradient>
+  <radialGradient id="shadow" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#000" stop-opacity="0.65"/><stop offset="1" stop-color="#000" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<ellipse cx="322" cy="262" rx="312" ry="20" fill="url(#shadow)"/>
+
+<!-- caroserie: bot lung, plafon coborat spre spate -->
+<path fill="url(#paint)" stroke="#2b323e" stroke-width="2" d="M26 218 C22 200 24 184 34 176 C62 160 118 148 196 141 C232 112 282 89 346 86 C408 84 455 103 507 132 C543 136 580 140 603 150 C614 162 618 184 616 206 C615 221 608 230 594 233 L560 236 C558 204 535 180 503 180 C471 180 446 206 446 240 L204 240 C204 206 178 180 146 180 C114 180 90 204 88 236 L52 232 C36 229 29 226 26 218 Z"/>
+
+<!-- geamuri, cu cotul din spate -->
+<path fill="url(#glass)" stroke="#0b0f16" stroke-width="3" d="M218 141 C250 115 293 97 346 95 C402 93 440 108 482 131 L462 143 L238 147 Z"/>
+<path stroke="#0b0f16" stroke-width="7" fill="none" d="M352 95 L364 145"/>
+<path stroke="#ffffff" stroke-opacity="0.22" stroke-width="3" fill="none" d="M247 137 C276 115 306 103 336 101"/>
+
+<!-- linii de caroserie -->
+<path stroke="#ffffff" stroke-opacity="0.75" stroke-width="2.5" fill="none" d="M44 178 C130 160 260 156 380 156 C470 155 540 152 602 160"/>
+<path stroke="#3b4454" stroke-width="2" fill="none" d="M232 150 C226 176 228 208 236 232 M386 148 C396 176 396 208 386 232"/>
+<path stroke="#2e3643" stroke-width="3" fill="none" d="M218 212 C290 205 370 204 436 209"/>
+<rect x="342" y="166" width="32" height="6" rx="3" fill="#dfe5ee" stroke="#4a5362"/>
+<path fill="#151a23" d="M204 232 L446 232 L446 244 L208 244 Z"/>
+
+<!-- aeratorul M -->
+<path fill="#171d27" d="M214 172 L232 170 L226 192 L216 190 Z"/>
+<path stroke="#00a3e0" stroke-width="3" d="M217 176 L228 175"/><path stroke="#2b3a8f" stroke-width="3" d="M217 181 L227 180"/><path stroke="#d62d14" stroke-width="3" d="M217 186 L226 185"/>
+
+<!-- oglinda -->
+<path fill="#1a202b" d="M232 146 C232 134 246 132 260 136 L258 148 Z"/>
+
+<!-- far, grila, priza de aer -->
+<path fill="#e8f6ff" stroke="#1b2230" stroke-width="2.5" d="M38 180 C56 172 80 168 102 167 L94 179 C76 180 58 182 40 188 Z"/>
+<path fill="#10141c" stroke="#c9d1dc" stroke-width="2" d="M28 192 C28 188 36 188 37 192 L40 207 C40 212 31 212 30 207 Z"/>
+<path fill="#10141c" d="M28 216 C44 214 62 218 78 224 L74 232 L50 230 C38 228 30 224 28 216 Z"/>
+
+<!-- stop si difuzor -->
+<path fill="#e0301c" stroke="#5a1209" stroke-width="2" d="M572 158 C588 157 601 158 609 164 L613 176 C598 172 584 170 570 170 Z"/>
+<path fill="#10141c" d="M562 222 L612 214 C611 226 605 231 592 233 L562 235 Z"/>
+
+<!-- roti -->
+<path fill="#080a0e" d="M88 238 C90 204 114 180 146 180 C178 180 204 206 204 238 Z M446 238 C446 206 471 180 503 180 C535 180 558 204 560 238 Z"/>
+<g transform="translate(146 238)"><circle r="50" fill="#0c0f14"/><circle r="37" fill="url(#rim)"/><circle r="22" fill="#555f6e"/>
+  <g stroke="#d5dce6" stroke-width="5" stroke-linecap="round"><path id="s" d="M-3 -8 L-9 -34 M3 -8 L9 -34"/><use href="#s" transform="rotate(72)"/><use href="#s" transform="rotate(144)"/><use href="#s" transform="rotate(216)"/><use href="#s" transform="rotate(288)"/></g>
+  <circle r="8" fill="#e8edf4"/><circle r="37" fill="none" stroke="#c6ced9" stroke-width="2.5"/></g>
+<g transform="translate(503 238)"><circle r="50" fill="#0c0f14"/><circle r="37" fill="url(#rim)"/><circle r="22" fill="#555f6e"/>
+  <g stroke="#d5dce6" stroke-width="5" stroke-linecap="round"><use href="#s"/><use href="#s" transform="rotate(72)"/><use href="#s" transform="rotate(144)"/><use href="#s" transform="rotate(216)"/><use href="#s" transform="rotate(288)"/></g>
+  <circle r="8" fill="#e8edf4"/><circle r="37" fill="none" stroke="#c6ced9" stroke-width="2.5"/></g>
+
+<!-- ca sa nu fie confundata cu poza reala -->
+<text x="320" y="312" text-anchor="middle" font-family="Arial" font-size="17" font-weight="bold" letter-spacing="3" fill="#8fa0bd">POZĂ DEMO</text>
+</svg>

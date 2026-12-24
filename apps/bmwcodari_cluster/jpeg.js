@@ -523,6 +523,8 @@ var JpegImage = (function jpegImage() {
       }
     }
 
+    var N = frame.idctN || 8;
+    if (N < 8) return scaledLines(component, N);
     requestMemoryAllocation(samplesPerLine * blocksPerColumn * 8);
 
     var i, j;
@@ -539,6 +541,26 @@ var JpegImage = (function jpegImage() {
           for (i = 0; i < 8; i++)
             line[sample + i] = r[offset++];
         }
+      }
+    }
+    return lines;
+  }
+
+  /* micsorare chiar la decodare: IDCT pe N puncte din primele N x N frecvente. De ~4-16 ori mai putina memorie si
+     mult mai putine calcule decat decodarea intreaga urmata de micsorare. */
+  function scaledLines(component, N) {
+    var blocksPerLine = component.blocksPerLine, blocksPerColumn = component.blocksPerColumn, qt = component.quantizationTable;
+    var cos = new Float32Array(N * N), tmp = new Float32Array(N * N), F = new Float32Array(N * N), lines = [], x, y, u, v, s;
+    for (x = 0; x < N; x++) for (u = 0; u < N; u++) cos[x * N + u] = (u ? 0.5 : Math.SQRT1_2 * 0.5) * Math.cos((2 * x + 1) * u * Math.PI / (2 * N));
+    requestMemoryAllocation(blocksPerLine * N * blocksPerColumn * N);
+    for (var row = 0; row < blocksPerColumn; row++) {
+      for (y = 0; y < N; y++) lines.push(new Uint8Array(blocksPerLine * N));
+      for (var col = 0; col < blocksPerLine; col++) {
+        var zz = component.blocks[row][col];
+        for (v = 0; v < N; v++) for (u = 0; u < N; u++) F[v * N + u] = zz[v * 8 + u] * qt[v * 8 + u];
+        for (v = 0; v < N; v++) for (x = 0; x < N; x++) { s = 0; for (u = 0; u < N; u++) s += cos[x * N + u] * F[v * N + u]; tmp[v * N + x] = s; }
+        for (y = 0; y < N; y++) { var line = lines[row * N + y];
+          for (x = 0; x < N; x++) { s = 128.5; for (v = 0; v < N; v++) s += cos[y * N + v] * tmp[v * N + x]; line[col * N + x] = s < 0 ? 0 : s > 255 ? 255 : s | 0; } }
       }
     }
     return lines;
@@ -859,8 +881,11 @@ var JpegImage = (function jpegImage() {
         }
       }
 
-      this.width = frame.samplesPerLine;
-      this.height = frame.scanLines;
+      var want = this.opts && this.opts.targetSide, N = 8;
+      if (want) { var big = Math.max(frame.samplesPerLine, frame.scanLines); if (big * 2 / 8 >= want) N = 2; else if (big * 4 / 8 >= want) N = 4; }
+      frame.idctN = N;
+      this.width = Math.ceil(frame.samplesPerLine * N / 8);
+      this.height = Math.ceil(frame.scanLines * N / 8);
       this.jfif = jfif;
       this.adobe = adobe;
       this.components = [];

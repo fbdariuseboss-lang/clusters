@@ -443,6 +443,98 @@ function popBitmap(R, design, sig, tmp, name) {
   return { x: x0 + ax, y: y0 + ay, w: cw, h: ch, img: img };
 }
 
+/* SHIFT LIGHTS PE PLACA VIDEO. Pe procesor, fiecare clipire redesena si retrimitea toata banda (ex. 1265x27, de 8 ori pe
+   secunda la turatie maxima) - cea mai mare parte din traficul de la accelerare. Aici imaginile tuturor treptelor se urca O
+   DATA (una sub alta, doar coloanele care au ceva in ele), iar la clipire pleaca numai cat de aprinsa e fiecare. Placa video
+   le suprapune in aceeasi ordine ca procesorul. Daca ceva e desenat peste ele sau nu incap, raman pe procesor. */
+var SHIFT_MAX = 16, SHIFT_SEG = 4, SHIFT_BYTES = 1024 * 1024, shiftOff = null;
+var SHIFT_FS = [
+  '#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
+  'varying vec2 v_uv;', 'uniform sampler2D u_src;', 'uniform vec2 u_size, u_as;',
+  'uniform vec4 u_seg[4];',      // x0, x1 in strat, unde incepe in textura
+  'uniform vec4 u_a[4];',        // cat de aprinsa e fiecare treapta (16)
+  'void main() {',
+  '    vec2 p = v_uv * u_size; float ax = -1.0;',
+  '    for (int s = 0; s < 4; s++) { if (p.x >= u_seg[s].x && p.x < u_seg[s].y) ax = u_seg[s].z + p.x - u_seg[s].x; }',
+  '    if (ax < 0.0) { gl_FragColor = vec4(0.0); return; }',
+  '    vec4 acc = vec4(0.0);',
+  '    for (int i = 0; i < 16; i++) {',
+  '        float a = i < 4 ? u_a[0][i] : i < 8 ? u_a[1][i - 4] : i < 12 ? u_a[2][i - 8] : u_a[3][i - 12];',
+  '        if (a > 0.0) {',
+  '            vec4 c = texture2D(u_src, vec2(ax, float(i) * u_size.y + p.y) / u_as);',
+  '            float k = c.a * a;',
+  '            acc = vec4(c.rgb * k, k) + acc * (1.0 - k);',
+  '        }',
+  '    }',
+  '    gl_FragColor = acc.a > 0.0 ? vec4(acc.rgb / acc.a, acc.a) : vec4(0.0);',
+  '}'
+].join('\n');
+function boxOf(n) { var w = (+n.width || 0) * (n.scale != null ? +n.scale : 1), h = (+n.height || 0) * (n.scale != null ? +n.scale : 1); if (n.rotation) w = h = Math.sqrt(w * w + h * h); return [(n.cx || 0) - w / 2, (n.cy || 0) - h / 2, (n.cx || 0) + w / 2, (n.cy || 0) + h / 2]; }
+function overlaps(a, b) { return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]; }
+/* -> { lights: [{ leaf, unit }], box } sau null (raman pe procesor) */
+function shiftCandidate(R, design, leaves, notif) {
+  if (shiftOff || !R.shiftUnits || !R.shiftKey) return null;
+  var lights = [], inWidget = [];
+  (function f(nodes, w) { (nodes || []).forEach(function (n) { if (n.kind === 'group') f(n.children, w || n.widget); else if (w) inWidget.push(n); }); })(design.root, false);
+  var units = R.shiftUnits(design);
+  for (var i = 0; i < units.length; i++) {
+    var st = [units[i].node];
+    while (st.length) {
+      var n = st.shift();
+      if (n.kind === 'group') { if (n.visible === false) continue; st = (n.children || []).concat(st); continue; }
+      if (n.visible === false) continue;
+      if (n.type !== 'image' || !n.src || (n.conditions && n.conditions.length) || (n.bindings && n.bindings.length) || n.attachTo || n.fillSrc || n.mediaCover ||
+          n.clip === true || n.rotation || (n.overlayColor && n.overlayAlpha > 0) || leaves.indexOf(n) < 0 || notif.indexOf(n) >= 0 || inWidget.indexOf(n) >= 0) return null;
+      lights.push({ leaf: n, unit: i });
+    }
+  }
+  if (!lights.length || lights.length > SHIFT_MAX) return null;
+  var box = [1e9, 1e9, -1e9, -1e9], mine = lights.map(function (l) { return l.leaf; });
+  mine.forEach(function (n) { var b = boxOf(n); box = [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])]; });
+  if ((design.cutouts || []).some(function (r) { return r && overlaps(box, [r.x, r.y, r.x + r.w, r.y + r.h]); })) return null;
+  for (var k = leaves.indexOf(mine[0]) + 1; k < leaves.length; k++) if (mine.indexOf(leaves[k]) < 0 && leaves[k].visible !== false && overlaps(box, boxOf(leaves[k]))) return null;
+  return { lights: lights, box: box };
+}
+/* fiecare treapta desenata singura (pe negru si pe alb -> alfa exact) -> textura cu un rand de inaltime h pentru fiecare */
+function shiftBitmap(R, spec, cv) {
+  var W = cv.w, x0 = Math.max(0, Math.floor(spec.box[0])), y0 = Math.max(0, Math.floor(spec.box[1])), x1 = Math.min(W, Math.ceil(spec.box[2])), y1 = Math.min(cv.h, Math.ceil(spec.box[3]));
+  var w = x1 - x0, h = y1 - y0, n = spec.lights.length; if (w < 2 || h < 1) return null;
+  var tmp = new cv.constructor(W, y1), frames = [], used = Buffer.alloc(w), x, y, i;
+  for (i = 0; i < n; i++) {
+    var leaf = {}, src = spec.lights[i].leaf; for (var key in src) leaf[key] = src[key];   // copie fara steagurile de ascundere
+    var draw = function (v) {
+      for (var ry = y0; ry < y1; ry++) for (var rx = x0, o = (ry * W + x0) * 4; rx < x1; rx++, o += 4) { tmp.d[o] = v; tmp.d[o + 1] = v; tmp.d[o + 2] = v; tmp.d[o + 3] = 255; }
+      tmp.clip(x0, y0, x1, y1); R.drawLeaf(tmp, {}, leaf); tmp.unclip();
+      var out = Buffer.alloc(w * h * 4);
+      for (ry = 0; ry < h; ry++) for (var q = 0, at = ((y0 + ry) * W + x0) * 4; q < w * 4; q++, at++) out[ry * w * 4 + q] = tmp.d[at];
+      return out;
+    };
+    var b = draw(0), wh = draw(255), data = Buffer.alloc(w * h * 4);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var p = (y * w + x) * 4, a = 255 - Math.round((wh[p] - b[p] + wh[p + 1] - b[p + 1] + wh[p + 2] - b[p + 2]) / 3);
+      if (a <= 0) continue;
+      if (a > 255) a = 255;
+      data[p] = Math.min(255, Math.round(b[p] * 255 / a)); data[p + 1] = Math.min(255, Math.round(b[p + 1] * 255 / a)); data[p + 2] = Math.min(255, Math.round(b[p + 2] * 255 / a)); data[p + 3] = a;
+      used[x] = 1;
+    }
+    frames.push(data);
+  }
+  /* coloanele folosite, in cel mult SHIFT_SEG bucati (golurile cele mai mici se umplu) */
+  var seg = [], s = -1;
+  for (x = 0; x <= w; x++) { if (x < w && used[x]) { if (s < 0) s = x; } else if (s >= 0) { seg.push([s, x]); s = -1; } }
+  while (seg.length > SHIFT_SEG) {
+    var best = 1; for (i = 2; i < seg.length; i++) if (seg[i][0] - seg[i - 1][1] < seg[best][0] - seg[best - 1][1]) best = i;
+    seg[best - 1][1] = seg[best][1]; seg.splice(best, 1);
+  }
+  if (!seg.length) return null;
+  var aw = 0, segs = seg.map(function (g) { var r = [g[0], g[1], aw]; aw += g[1] - g[0] + 2; return r; });   // 2 px goi intre bucati
+  aw = (aw + 3) & ~3;
+  if (aw > 2048 || h * n > 2048 || aw * h * n * 4 > SHIFT_BYTES) return null;
+  var atlas = Buffer.alloc(aw * h * n * 4);
+  for (i = 0; i < n; i++) for (y = 0; y < h; y++) segs.forEach(function (g) { frames[i].copy(atlas, ((i * h + y) * aw + g[2]) * 4, (y * w + g[0]) * 4, (y * w + g[1]) * 4); });
+  return { quad: { x: x0, y: y0, w: w, h: h }, src: { w: aw, h: h * n, ch: 4, data: atlas }, segs: segs };
+}
+
 function createGpu(R, design, opts) {
   opts = opts || {};
   var log = opts.log || function () {};
@@ -484,10 +576,12 @@ function createGpu(R, design, opts) {
   var isH = function (p) { return p.bar && p.leaf.orient === 'h'; };
   var keep = pieces.filter(function (p) { return !p.text && !isH(p); }).concat(pieces.filter(isH)).slice(0, MAX_PIECES);
   pieces = pieces.filter(function (p) { return p.text || keep.indexOf(p) >= 0; });
+  var sc = shiftCandidate(R, design, leaves, notif);
+  if (sc && pieces.filter(function (p) { return !p.text; }).length < MAX_PIECES) pieces.push({ leaf: sc.lights[0].leaf, base: null, index: leaves.indexOf(sc.lights[0].leaf), shift: sc });
   for (i = 0; i < pieces.length; i++) pieces[i].name = String(pieces[i].leaf.name || ('piesa' + i)).slice(0, 24);
 
   var G = {
-    pieces: pieces, hide: pieces.map(function (p) { return p.leaf; }),
+    pieces: pieces, hide: pieces.reduce(function (a, p) { return a.concat(p.shift ? p.shift.lights.map(function (l) { return l.leaf; }) : [p.leaf]); }, []),
     live: false, failed: null, stepMax: 0, stepWho: '', sent: 0, blocked: 0, level: 0, assetBytes: 0, prepMs: 0, states: {}, uploadedAt: 0
   };
   var pop = { on: hasPop, ref: 0, src: 0, a: 0, sent: -1, name: null, rect: null, cache: {}, tmp: null, last: 0 };
@@ -717,12 +811,19 @@ function createGpu(R, design, opts) {
     if (next >= pieces.length) return true;
     var t = Date.now(), p = pieces[next];
     /* imaginile pieselor se decodeaza pe bucati (R.pngDecodeStep), ca un singur pas sa nu blocheze bucla */
-    if (deadline && R.pngDecodeStep && !p.text && !p.bar && p.leaf && p.leaf.src) {
+    if (deadline && R.pngDecodeStep && !p.text && !p.bar && !p.shift && p.leaf && p.leaf.src) {
       if (R.prefetchImages) { var soon = []; for (var q = next; q < pieces.length && q < next + 6; q++) { var pq = pieces[q]; if (!pq.text && !pq.bar && pq.leaf.src) soon.push(pq.leaf.src); if (pq.base && pq.base.src) soon.push(pq.base.src); } R.prefetchImages(soon); }
       if (!R.pngDecodeStep(p.leaf.src, deadline, true)) { G.prepMs += Date.now() - t; return false; }
       if (p.base && p.base.src && !R.pngDecodeStep(p.base.src, deadline, true)) { G.prepMs += Date.now() - t; return false; }
     }
     next++;
+    if (p.shift) {
+      var sb = null; try { sb = shiftBitmap(R, p.shift, cv); } catch (e) { log('gpu shift: ' + (e && e.message || e)); }
+      if (sb) { p.quad = sb.quad; p.src = sb.src; p.segs = sb.segs; p.mask = null; }
+      else { p.shift.lights.forEach(function (l) { var h = G.hide.indexOf(l.leaf); if (h >= 0) G.hide.splice(h, 1); }); pieces.splice(pieces.indexOf(p), 1); next--; log('gpu shift lights raman pe CPU'); }
+      G.prepMs += Date.now() - t;
+      return next >= pieces.length;
+    }
     try { prepPiece(p); } catch (e) { p.dead = true; log('gpu prep "' + p.name + '": ' + (e && e.message || e)); }
     if (p.text && p.dead) { var hi = G.hide.indexOf(p.leaf); if (hi >= 0) G.hide.splice(hi, 1); pieces.splice(pieces.indexOf(p), 1); next--; log('gpu text "' + p.name + '" ramane pe CPU'); }
     var dt = Date.now() - t; G.prepMs += dt; if (!(dt <= G.stepMax)) { G.stepMax = dt; G.stepWho = p.name; }
@@ -747,7 +848,7 @@ function createGpu(R, design, opts) {
   G.onStatic = function (unit, sig) {
     var leaf = unit[0], li = leaves.indexOf(leaf), t = Date.now();
     pieces.forEach(function (p) {
-      if (p.dead || !p.quad || p.bar) return;
+      if (p.dead || !p.quad || p.bar || p.shift) return;
       if (p.base === leaf) { p.baseA = alphaOf(leaf, p.quad, sig) || Buffer.alloc(p.quad.w * p.quad.h); return; }
       if (li <= p.index) return;                              // sub piesa -> nu o acopera
       var a = alphaOf(leaf, p.quad, sig); if (!a) return;
@@ -805,7 +906,7 @@ function createGpu(R, design, opts) {
     for (var i = 0; i < pieces.length; i++) {
       var p = pieces[i];
       // o piesa scoasa din stratul de baza TREBUIE sa apara pe GPU; altfel renuntam cu totul
-      if (p.dead || !p.quad || (!p.bar && !buildMask(p))) return p.text ? G.failText('nu pot pregati textul "' + p.name + '"') : G.fail('nu pot pregati piesa "' + p.name + '"');
+      if (p.dead || !p.quad || (!p.bar && !p.shift && !buildMask(p))) return p.text ? G.failText('nu pot pregati textul "' + p.name + '"') : G.fail('nu pot pregati piesa "' + p.name + '"');
     }
     G.prepMs += Date.now() - t;
     send();
@@ -837,6 +938,27 @@ function createGpu(R, design, opts) {
     return true;
   }
 
+  function sendShift(p, i) {
+    var q = p.quad;
+    var srcRef = cr.asset({ target: 'panel', format: 'rgba8', w: p.src.w, h: p.src.h, sampling: 'bilinear' });
+    var ref = cr.effect({ target: 'panel', klass: 'overlay', z: 65, x: q.x, y: q.y, w: q.w, h: q.h, fs: SHIFT_FS });
+    p.srcRef = srcRef; p.maskRef = 0; p.ref = ref;
+    if (!srcRef || !ref) return false;
+    cr.pixels(srcRef, null, p.src.data); cr.bind(ref, 'u_src', srcRef);
+    cr.uniform(ref, 'u_size', [q.w, q.h]); cr.uniform(ref, 'u_as', [p.src.w, p.src.h]);
+    var sg = []; for (var k = 0; k < SHIFT_SEG; k++) { var g = p.segs[k] || [0, 0, 0]; sg.push(g[0], g[1], g[2], 0); }
+    cr.uniform(ref, 'u_seg', sg, { type: 'vec4' });
+    p.key = null; tickShift(p, getSig());
+    p.info = p.name + ' ' + q.w + 'x' + q.h + ' shift lights (' + p.shift.lights.length + ' trepte, textura ' + p.src.w + 'x' + p.src.h + ')';
+    return true;
+  }
+  function tickShift(p, sig) {
+    var key = R.shiftKey(design, sig);
+    if (key === p.key) return;
+    var al = key.split('/'), v = [];
+    for (var i = 0; i < SHIFT_MAX; i++) { var l = p.shift.lights[i]; v.push(l ? +al[l.unit] || 0 : 0); }
+    cr.uniform(p.ref, 'u_a', v, { type: 'vec4' }); p.key = key; G.sent++;
+  }
   function send() {
     var t = Date.now(), L = LEVELS[G.level], bytes = 0;
     for (var i = 0; i < pieces.length; i++) {
@@ -847,6 +969,10 @@ function createGpu(R, design, opts) {
         if (!sendBar(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
         log('gpu strat ' + p.ref + ': ' + p.info);
         continue;
+      }
+      if (p.shift) {
+        if (!sendShift(p, i)) return G.fail('creare refuzata local pentru "' + p.name + '"');
+        bytes += p.src.data.length * 2; log('gpu strat ' + p.ref + ': ' + p.info); continue;
       }
       var src = shrink(p.src, p.base ? L.soft : L.ac);
       var times = p.base ? L.clip : L.occ;
@@ -924,6 +1050,7 @@ function createGpu(R, design, opts) {
     if (!ci && ref && (ref === pop.ref || ref === pop.src)) return popFail(reason);
     var po = ownerOf(ref, ci);
     if (G.failed || !po) return;
+    if (po.shift && opts.onShiftFail) { shiftOff = String(reason); G.drop(); return opts.onShiftFail(shiftOff); }
     if (po.text) return G.failText('ref ' + ref + ': ' + reason);
     if (/memory/i.test(String(reason)) && G.level < LEVELS.length - 1) {
       log('gpu: memorie plina la treapta ' + G.level + ' -> incerc mai mic');
@@ -941,6 +1068,7 @@ function createGpu(R, design, opts) {
       for (var b = 0; b < pieces.length; b++) { var bc = clOf(pieces[b]); if (bc && bc.beginBatch) bc.beginBatch(); }
       for (var i = 0; i < pieces.length; i++) {
         var p = pieces[i]; if (!p.ref) continue;
+        if (p.shift) { if (!clOf(p).blocked) tickShift(p, sig); continue; }
         if (G.frozen && p.leaf._wd) continue;                  // widget in curs de schimbare: cele vechi raman, cele noi asteapta
         if (clOf(p).blocked) { G.blocked++; continue; }        // socketul e plin -> nu adunam coada; piesa prinde din urma
         if (p.leaf._wh && p.hidden) continue;                 // in alt widget si deja stinsa: nimic de calculat
@@ -1012,6 +1140,7 @@ function createGpu(R, design, opts) {
   G.event = function (ref, state, reason, ci) {
     if (!ci && ref && ref === pop.ref) { if (state === 'error') popFail(reason || 'error'); return; }
     var p = ownerOf(ref, ci); if (!p) return;
+    if (state === 'error' && p.shift && opts.onShiftFail) { shiftOff = reason || 'error'; G.drop(); return opts.onShiftFail(shiftOff); }
     G.states[(p.ci || 0) + ':' + ref] = state + (reason ? '(' + reason + ')' : '');
     if (state === 'error') { if (p.text) G.failText('strat ' + ref + ': ' + (reason || 'error')); else G.fail('strat ' + ref + ': ' + (reason || 'error')); }
   };
@@ -1034,4 +1163,4 @@ function createGpu(R, design, opts) {
   return G;
 }
 
-module.exports = { create: createGpu, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, popBitmap: popBitmap, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate, followCandidate: followCandidate };
+module.exports = { create: createGpu, shiftCandidate: shiftCandidate, shiftBitmap: shiftBitmap, FS: FS, BAR_FS: BAR_FS, TEXT_FS: TEXT_FS, popBitmap: popBitmap, textCandidate: textCandidate, pad4: pad4, candidate: candidate, barCandidate: barCandidate, followCandidate: followCandidate };
