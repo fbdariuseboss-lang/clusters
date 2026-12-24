@@ -774,12 +774,24 @@ module.exports = function (CanvasMod) {
      Progresul se masoara pe zona OPACA a imaginii "plin" (nu pe tot cadrul), deci merge si cu PNG-uri cat tot ecranul
      (ex. bara de temperatura 1920x720). Directii: left = de la stanga, right = de la dreapta, up = de jos in sus, down = de sus in jos.
      Imaginea noua are mereu MARIMEA stratului (nu se schimba dimensiunea cand schimbi sursa). ---- */
+  /* "Overlay culoare imagine PLINA": copie colorata a imaginii pline (alfa ramane), tinuta pe imaginea ei ca sa nu
+     se recalculeze la fiecare cadru; dispare odata cu imaginea din cache. Cel mult 4 culori pe imagine. */
+  function tintedImage(im, color, a){
+    var key=color+'|'+a, c=im._tints||(im._tints={ n:0, m:Object.create(null) });
+    if(c.m[key]) return c.m[key];
+    var ov=rgba(color), ia=1-a, or=ov[0]*a, og=ov[1]*a, ob=ov[2]*a, src=im.data, d=new Uint8Array(src.length);
+    for(var i=0;i<src.length;i+=4){ d[i]=src[i]*ia+or; d[i+1]=src[i+1]*ia+og; d[i+2]=src[i+2]*ia+ob; d[i+3]=src[i+3]; }
+    var out={}; for(var k in im) if(k!=='_tints') out[k]=im[k]; out.data=d;
+    if(c.n>=4){ c.n=0; c.m=Object.create(null); }
+    c.n++; c.m[key]=out; return out;
+  }
   function drawProgress(cv,e,w,h,cx,cy,op){
     var ox=cx-w/2, oy=cy-h/2, f=clamp01(e._fill), dir=e.dir||'left';
     var base=e.src?decodePNG(e.src):null;
     if(base) blendIm(cv, base, ox, oy, w, h, op); else if(e.type==='imagebar') placeholder(cv,ox,oy,w,h);
     if(f<=0) return;
     var fi=e.fillSrc?decodePNG(e.fillSrc):null;
+    if(fi && e.fillOverlayColor){ var oa=e.fillOverlayAlpha==null?1:clamp01(num(e.fillOverlayAlpha,1)); if(oa>0) fi=tintedImage(fi, e.fillOverlayColor, oa); }
     var bx0=ox, by0=oy, bx1=ox+w, by1=oy+h;
     if(fi && fi._ob && !fi._ob.empty){ var kx=w/fi.w, ky=h/fi.h; bx0=ox+fi._ob.x0*kx; by0=oy+fi._ob.y0*ky; bx1=ox+fi._ob.x1*kx; by1=oy+fi._ob.y1*ky; }
     var rx0=ox, ry0=oy, rx1=ox+w, ry1=oy+h;
@@ -1212,7 +1224,7 @@ module.exports = function (CanvasMod) {
     var p=[layer.type||'', layer.shape||'', op, rot, sc, cx, cy, fill,
            e.color||'', e.width||'', e.height||'', e.radius||'', e.thickness||'',
            e.startAngle||'', e.sweep||'', e.ticks||'', e.dir||'',
-           e.overlayColor||'', e.overlayAlpha||0, srcId(e.src), srcId(e.fillSrc)];   // imaginea / overlay-ul pot veni din conditii
+           e.overlayColor||'', e.overlayAlpha||0, e.fillOverlayColor||'', e.fillOverlayAlpha==null?'':e.fillOverlayAlpha, srcId(e.src), srcId(e.fillSrc)];   // imaginea / overlay-ul pot veni din conditii
     if(layer.type==='text') p.push(applyTokens(sig, e.text||''), e.fontSize||'', e.font||'', e.align||'', e.txtOlW||0, e.txtOlColor||'', e.txtShA||0, e.txtShX, e.txtShY, e.txtShB, e.txtShColor||'');
     else if(layer.type==='map') p.push(sig&&sig._mapLive?1:0, (sig&&sig.nume_strada)||'', String(e.points||''));
     else if(layer.type==='mbar') p.push(e.trackColor||'', e.trackAlpha||0, e.shadeSide||'', e.shadeW||0, e.shadeAlpha||0, e.shadeColor||'', e.color2||'', e.tipColor||'', e.fillBottom, e.fillTop, e.glow, e.tipSize, e.tipExt, e.tipDx||0, e.shadowAlpha||0, e.shadowBlur||0, e.shadowX||0, e.shadowY||0, e.shadowColor||'', e.tipOutlineW||0, e.tipOutlineColor||'', e.tipShadowAlpha||0, e.tipShadowBlur||0, e.tipShadowX||0, e.tipShadowY||0, e.tipShadowColor||'', e.orient||'', e.skew||0, JSON.stringify([e.a,e.b]),
