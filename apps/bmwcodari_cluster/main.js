@@ -1815,6 +1815,7 @@ mgu.run({
     engine.settingsObj = ctx.settings;
     try {
       var drawnKey='', drawnAt=0, tickAt=0;
+      if(ctx.onLayout) ctx.onLayout(function(){ drawnKey=''; });   // alta asezare (inaltime) -> redesenam imediat
       ctx.loop('MAIN', 4, function(){
         var st=engine.gpuState?engine.gpuState():null, busy=engine.preparing&&engine.preparing();
         if(engine.ui.tab==='boards' && !busy && engine.thumbStep) engine.thumbStep();   // o bucata de miniatura, nu in timp ce pregatim ceasul

@@ -37,20 +37,29 @@ function decodePng(b) {
 
 module.exports = function (opt) {
   var log = opt.log || function () {};
-  var bg = null, shown = null, stamp = null;
+  var bg = null, btns = null, btnsY = 0, shown = null, stamp = null;
 
-  /* fundalul cu poza masinii deja compusa: o singura imagine opaca, refacuta doar cand car.png se schimba.
-     Poza (si locul tinut cand lipseste) o deseneaza motorul, la fel ca stratul "Poza masinii" din Configurator. */
-  function background(engine) {
-    var st = engine.loadCarPhoto();
+  /* fundalul cu butoanele si poza masinii deja compuse: o singura imagine opaca, refacuta doar cand se schimba
+     car.png sau inaltimea. ex = pixeli pe care ecranul ii are sub cei 520 ai aplicatiei (c.extra): fundalul se intinde
+     pana jos, butoanele coboara cu el, iar poza (neintinsa) coboara la jumatate. Poza (si locul tinut cand lipseste)
+     o deseneaza motorul, la fel ca stratul "Poza masinii" din Configurator. */
+  function background(engine, ex) {
+    var st = engine.loadCarPhoto() + '/' + ex;
     if (shown && st === stamp) return shown;
     stamp = st;
     try {
-      if (bg === null) bg = decodePng(Buffer.from(require('./home_bg.js'), 'base64'));
-      var d = new Uint8Array(bg.d), cv = new opt.Canvas(CAR.w, CAR.h), y, o, row = CAR.w * 4;
-      for (y = 0; y < CAR.h; y++) { o = ((CAR.y + y) * W + CAR.x) * 4; cv.d.set(d.subarray(o, o + row), y * row); }
+      if (bg === null) { var src = require('./home_bg.js'); bg = decodePng(Buffer.from(src.bg, 'base64')); btns = decodePng(Buffer.from(src.buttons, 'base64')); btnsY = src.buttonsY; }
+      var h = H + ex, d = new Uint8Array(W * h * 4), x, y, o, t, row = W * 4;
+      for (y = 0; y < h; y++) { o = Math.floor(y * H / h) * row; d.set(bg.d.subarray(o, o + row), y * row); }
+      for (y = 0; y < btns.h; y++) for (x = 0; x < W; x++) {
+        o = (y * W + x) * 4; if (!btns.d[o + 3]) continue;
+        t = ((btnsY + ex + y) * W + x) * 4; if (t >= d.length) continue;
+        d[t] = btns.d[o]; d[t + 1] = btns.d[o + 1]; d[t + 2] = btns.d[o + 2];
+      }
+      var cv = new opt.Canvas(CAR.w, CAR.h), cy = CAR.y + (ex >> 1), cr = CAR.w * 4;
+      for (y = 0; y < CAR.h; y++) { o = ((cy + y) * W + CAR.x) * 4; cv.d.set(d.subarray(o, o + cr), y * cr); }
       engine.drawCarPhoto(cv, 0, 0, CAR.w, CAR.h);
-      for (y = 0; y < CAR.h; y++) d.set(cv.d.subarray(y * row, (y + 1) * row), ((CAR.y + y) * W + CAR.x) * 4);
+      for (y = 0; y < CAR.h; y++) d.set(cv.d.subarray(y * cr, (y + 1) * cr), ((cy + y) * W + CAR.x) * 4);
       shown = d;
     } catch (e) { log('fundal: ' + (e && e.message || e)); shown = null; }
     return shown;
@@ -60,8 +69,8 @@ module.exports = function (opt) {
   function width(c, s, sz) { return c.textWidth(s, sz, { font: 'bold', literal: true }); }
   function center(c, s, cx, y, sz, col) { txt(c, s, Math.round(cx - width(c, s, sz) / 2), y, sz, col); }
 
-  function status(c, engine) {
-    var s = engine.status(), col = opt.levelColors[s.level], x = BOX.x, y = 16, w = BOX.w, h = 80;
+  function status(c, engine, dy) {
+    var s = engine.status(), col = opt.levelColors[s.level], x = BOX.x, y = 16 + dy, w = BOX.w, h = 80;
     c.roundRect(x, y, w, h, 16, GLASS); c.strokeRoundRect(x, y, w, h, 16, s.level === 'err' ? 3 : 1, s.level === 'err' ? col : EDGE);
     c.roundRect(x + 14, y + 14, 6, h - 28, 3, col);
     txt(c, 'CLUSTER STATUS', x + 34, y + 27, 16, CYAN);
@@ -98,26 +107,27 @@ module.exports = function (opt) {
   }
 
   return function draw(c, engine) {
-    var d = background(engine);
+    var ex = c.extra || 0, dy = ex >> 1;   // ex: cat are ecranul sub pagina aplicatiei (0 in aspectul standard)
+    var d = background(engine, ex);
     c.clear([3, 14, 36, 255]);
-    if (d) opt.picture(c, 7500, d, W, H, 0, 0, W, H);
-    status(c, engine);
+    if (d) opt.picture(c, 7500, d, W, H + ex, 0, 0, W, H + ex);
+    status(c, engine, dy);
 
     var items = [null].concat(engine.boards || []), pages = Math.max(1, Math.ceil(items.length / PER));
     var pg = Math.max(0, Math.min(pages - 1, engine.boardPage || 0));
     engine.boardPage = pg;
-    var y = BOX.y + 74;
+    var y = BOX.y + 74 + dy;
     if (pg > 0) arrow(c, BOX.x + 10, y + CH / 2, -1, function () { engine.boardPage = pg - 1; }, 'page:prev');
     items.slice(pg * PER, pg * PER + PER).forEach(function (b, i) { card(c, engine, b, BOX.x + 30 + i * (CW + GAP), y); });
     if (pages > 1) arrow(c, BOX.x + BOX.w - 10, y + CH / 2, 1, function () { engine.boardPage = (pg + 1) % pages; }, 'page:next');
     var page = 'Page ' + (pg + 1) + '/' + pages;
-    txt(c, page, BOX.x + BOX.w - width(c, page, 22), 390, 22, INK);
-    if (!(engine.boards || []).length) txt(c, 'Niciun bord inca. Trimite din Configurator (buton UPDATE).', BOX.x, 350, 18, [255, 180, 70, 255], 'label');
+    txt(c, page, BOX.x + BOX.w - width(c, page, 22), 390 + dy, 22, INK);
+    if (!(engine.boards || []).length) txt(c, 'Niciun bord inca. Trimite din Configurator (buton UPDATE).', BOX.x, 350 + dy, 18, [255, 180, 70, 255], 'label');
 
     // butoanele sunt desenate in fundal (home_bg.js): aici doar zonele de atingere
-    c.target(666, 430, 248, 76, function () { engine.ui.tab = 'boards'; }, 'top:boards', 6);
-    c.target(995, 430, 249, 76, function () { engine.ui.tab = 'set'; }, 'top:set', 6);
-    c.target(1312, 430, 250, 76, function () { engine.ui.tab = 'logs'; engine.logMode = 'live'; }, 'top:logs', 6);
+    c.target(666, 430 + ex, 248, 76, function () { engine.ui.tab = 'boards'; }, 'top:boards', 6);
+    c.target(995, 430 + ex, 249, 76, function () { engine.ui.tab = 'set'; }, 'top:set', 6);
+    c.target(1312, 430 + ex, 250, 76, function () { engine.ui.tab = 'logs'; engine.logMode = 'live'; }, 'top:logs', 6);
   };
 };
 module.exports.decodePng = decodePng;   // pentru teste
