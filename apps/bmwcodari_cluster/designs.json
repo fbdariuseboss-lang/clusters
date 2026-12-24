@@ -3,7 +3,7 @@
   "schema": 2,
   "version": "0.2.0",
   "active": null,
-  "generated": "2026-12-24T17:06:24.567Z",
+  "generated": "2026-12-24T18:42:45.052Z",
   "panel": {
     "w": 1920,
     "h": 720
@@ -3193,7 +3193,7 @@
           "name": "SLI",
           "visible": true,
           "opacity": 1,
-          "collapsed": true,
+          "collapsed": false,
           "children": [
             {
               "id": "sz2kfxe",
@@ -3238,7 +3238,8 @@
               "align": "center",
               "bold": true
             }
-          ]
+          ],
+          "sli": true
         }
       ]
     },
@@ -3260,7 +3261,8 @@
           "x": 757,
           "y": 604,
           "w": 411,
-          "h": 164
+          "h": 164,
+          "ccOnly": true
         },
         {
           "x": 1367,
