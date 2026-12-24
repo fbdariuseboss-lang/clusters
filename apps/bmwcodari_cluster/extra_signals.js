@@ -264,7 +264,7 @@ module.exports=function(deps){
 
   X.fill=function(o){
     MEDIA.fill(o);
-    o.acc=acc.state; o.volan=wheelShown(); o.volan_blink=o.volan>=3 ? (Math.floor(Date.now()/500)&1) : 0; o.acc_text=acc.lim||acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
+    o.acc=acc.state; o.volan=wheelShown(); o.acc_text=acc.lim||acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
     o.temp_cutie=gbTemp(); o.km_electric=er.km;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
@@ -273,9 +273,11 @@ module.exports=function(deps){
     var shown=deps.units().speed||'kmh', lk=sli.v*(sli.unit==='mph'?1.609344:1);
     o.limita_viteza=!sli.v ? 0 : sli.unit===shown ? sli.v : Math.round(shown==='mph' ? lk/1.609344 : lk);
     o.depasire_limita=(sli.v && o.viteza>lk+0.5) ? 1 : 0;
+    // o singura faza de pulsare (500ms), doar cat e ceva de pulsat: altfel nu redesenam degeaba
+    o.puls=(o.volan>=3 || o.depasire_limita) ? (Math.floor(Date.now()/500)&1) : 0; o.volan_blink=o.volan>=3 ? o.puls : 0;
     return o;
   };
-  X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.viteza_lipsa].join('/'); };
+  X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.puls, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
   X.lines=function(){

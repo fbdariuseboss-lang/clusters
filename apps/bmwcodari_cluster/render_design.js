@@ -165,6 +165,7 @@ module.exports = function (CanvasMod) {
       case '==':return Math.abs(v-t)<0.5; case '!=':return Math.abs(v-t)>=0.5; default:return false; }
   }
 
+  var PULS_LOW=0.75;   // pulsare (volan galben / rosu, grupuri SLI): 100% -> 75% -> 100% ...
   /* ---- effective: aplica conditii + bindings ---- */
   /* CALIBRARE PE PUNCTE: b.pts = [[valoare_semnal, valoare_iesire], ...] (ex. [[0,-120],[200,95],[260,120]]): linie franta intre puncte,
      ca acul sa arate exact unde vrei la fiecare valoare (cifre neliniare pe cadran). Fara pts -> liniar inMin..inMax -> outMin..outMax. */
@@ -204,7 +205,6 @@ module.exports = function (CanvasMod) {
         return;
       }
       if(condMatch(sig,c)){ var th=c.then||{}; for(var kk in th) e[kk]=th[kk]; } });
-    if(e.blink && sig.volan_blink) e.visible=false;   // martorul de volan galben / rosu palpaie
     var op=(e.opacity==null?1:e.opacity), rot=e.rotation||0, scale=1, fill=(e.fill==null?1:e.fill), dx=0, dy=0;
     (layer.bindings||[]).forEach(function(b){ var i0=bval(sig,b.inMin), i1=bval(sig,b.inMax); var span=(i1-i0)||1; var t=(signalBase(sig,b.signal)-i0)/span; if(b.clamp)t=clamp01(t);
       var o=(b.pts&&b.pts.length>=2)?ptsMap(b.pts,signalBase(sig,b.signal),b.clamp):b.outMin+t*(b.outMax-b.outMin);
@@ -212,6 +212,7 @@ module.exports = function (CanvasMod) {
       else if(b.prop==='opacity')op=o; else if(b.prop==='scale')scale=o; else if(b.prop==='fill')fill=o; });
     if(e.type==='mbar' && e.signal==='acc_viteza' && !(sig.acc_viteza>0)) e.visible=false;   // marcajul vitezei setate: nimic cand nu e setata
     e._op=clamp01(op)*(layer._sa==null?1:layer._sa); e._rot=rot; e._scale=scale; e._fill=clamp01(fill); e._cx=(e.cx||0)+dx; e._cy=(e.cy||0)+dy;
+    if(e.blink && sig.volan_blink) e._op*=PULS_LOW;   // martorul de volan galben / rosu pulseaza
     if(e.attachTo && _bars[e.attachTo] && _bars[e.attachTo]!==layer){
       var be=effective(sig,_bars[e.attachTo]), bg=mbarGeom(be), ty=mbarTip(sig,be,bg), bst=mbarStyle(be);
       if(bg.horiz){ var sk2=num(be.skew,0), cyb=bg.y0+bg.h/2; e._cy=e.attachX?(cyb+num(e.attachDy,0)):((e.cy||0)+dy+num(e.attachDy,0)); e._cx=ty+num(e.attachDx,0)+sk2*(e._cy-cyb); return e; }
@@ -1008,13 +1009,22 @@ module.exports = function (CanvasMod) {
   function applyShift(design,sig){
     var u=shiftUnits(design);
     walk(design.root||[], function(n){ if(n._sa!=null && n._sa!==1) wdef(n,'_sa',1); });
-    if(!u.length) return 0;
+    if(!u.length){ applySli(design,sig); return 0; }
     var al=shiftAlphas(sig,u);
     u.forEach(function(it,i){ var a=al[i];
       wdef(it.g,'_wd',true);
       walk([it.node], function(n){ wdef(n,'_wd',true); if(n.kind==='group') return; if(a<=0) wdef(n,'_wh',true); else if(a<1) wdef(n,'_sa',a); });
     });
+    applySli(design,sig);
     return u.length;
+  }
+  /* ---- SLI: grupurile bifate n.sli pulseaza cat masina e peste limita de viteza (sig.depasire_limita, faza sig.puls) ---- */
+  function applySli(design,sig){
+    var low=!!(sig&&sig.depasire_limita&&sig.puls);
+    (function f(nodes){ (nodes||[]).forEach(function(n){ if(n.kind!=='group') return;
+      if(!n.sli){ if(n._sli) walk([n], function(c){ wdef(c,'_sli',false); }); f(n.children); return; }
+      walk([n], function(c){ wdef(c,'_sli',true); if(low && c.kind!=='group') wdef(c,'_sa',(c._sa!=null?c._sa:1)*PULS_LOW); });
+    }); })(design.root||[]);
   }
   /* ---- NOTIFICARE WIDGET: grupurile bifate n.widgetNotif apar doar cat sig.widget_notif e adevarat (cateva secunde dupa
      schimbarea widgetului); textele bifate n.widgetName arata numele widgetului activ (sig.widget_name). Fara niciun grup
@@ -1058,7 +1068,7 @@ module.exports = function (CanvasMod) {
      text cu token %...%, sau harta). Orice altceva e STATIC (fundal, etichete fixe, ace fixe). */
   function nodeDynamic(n){
     if(!n || n.visible===false) return false;
-    if(n._wd) return true;
+    if(n._wd || n._sli) return true;
     if(n.type==='text' && n.unitSrc) return true;      // textul se schimba cu unitatea bordului                                // stratele din widgeturi nu se coc in fundal (apar/dispar)
     if(n.bindings && n.bindings.length) return true;
     if(n.attachTo) return true;                       // urmareste varful unei bare M
