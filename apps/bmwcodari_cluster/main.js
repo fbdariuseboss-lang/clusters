@@ -655,7 +655,20 @@ function startEngine(ctx){
     return out;
   }
   /* ---- GPU: acele/highlight-urile rotitoare pe straturi effect (gpu_layers.js). gpu=null cand nu se poate. ---- */
-  var gpu=null, gpuTried=false, gpuOff='', gpuWaitShown=0;
+  var gpu=null, gpuTried=false, gpuOff='', gpuWaitShown=0, gpuRetries=0, gpuRetryT=null, gpuLastWhy='';
+  /* RECUPERARE AUTOMATA: daca placa video cade (strat refuzat / nearatat) bordul ramane pe calea veche fara highlight-uri si ace
+     pana reselectezi bordul. Reselectarea = gpuOff='' + resetFrame; o facem noi, de max 2 ori per selectie (4 s, apoi 20 s). */
+  function gpuRetryLater(why){
+    gpuLastWhy=String(why||'');
+    if(gpuRetryT){ clearTimeout(gpuRetryT); gpuRetryT=null; }
+    if(gpuRetries>=2) return;
+    var sel=engine.selectedId, delay=gpuRetries===0?4000:20000;
+    gpuRetryT=setTimeout(function(){ gpuRetryT=null;
+      if(sel!==engine.selectedId || !engine.curDesign || (ctx.settings&&ctx.settings.get&&ctx.settings.get('gpu'))==='off') return;
+      gpuRetries++; DBG('GPU reincercare automata '+gpuRetries+'/2 dupa: '+gpuLastWhy);
+      gpuOff=''; engine.resetFrame(); }, delay);
+    if(gpuRetryT.unref) gpuRetryT.unref();
+  }
   var REFUSED=[], LAYER_EV=[], baseState='-', baseShownAt=0;
   /* REGULATOR DE RITM (general, pentru orice bord): platforma isi coboara singura bugetul de banda cand trimitem
      prea mult ("buget banda: 2000/5500 KB/s ... slow flush"). Daca il depasim, bucla se blocheaza si apare crash-ul.
@@ -711,12 +724,12 @@ function startEngine(ctx){
         if(!gpuTried && cr.ready){ gpuTried=true;
           if(gpuWanted()){
             try { gpu=GpuLayers.create(R, engine.curDesign, { cv:cv, log:function(m){ DBG(m); },
-                    onFail:function(why){ gpuOff=why; gpu=null; engine.resetFrame(); },
+                    onFail:function(why){ gpuOff=why; gpu=null; engine.resetFrame(); gpuRetryLater(why); },
                     text:gpuTextWanted(), fonts:FontsMod, getClient:function(i){ return i===1 ? getClient2() : cr; },
                     onPopFail:function(why){ DBG('popup fara fade: '+why); lastKey=''; },
                     onShiftFail:function(why){ DBG('shift lights GPU oprit, raman pe CPU: '+why); gpu=null; engine.resetFrame(); },
                     onTextFail:function(why){ gpuTextOff=why; DBG('text GPU oprit, textele revin pe CPU: '+why); gpu=null; engine.resetFrame(); } }); }
-            catch(e){ DBG('gpu create: '+(e&&e.message||e)); gpu=null; }
+            catch(e){ DBG('gpu create: '+(e&&e.message||e)); gpu=null; gpuOff='creare: '+(e&&e.message||e); gpuRetryLater(gpuOff); }
             if(gpu){ incrState.hide=gpu.hide; incrState.onStatic=gpu.onStatic; DBG('gpu: '+gpu.pieces.length+' piese pe GPU'); }
           }
         }
@@ -1217,7 +1230,7 @@ function startEngine(ctx){
     engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
     try { R.clearImageCache(); } catch(e){}   // bord schimbat -> elibereaza imaginile bordului vechi
     loadCarPhoto();   // relua poza masinii (poate fi mai noua decat cea citita la pornire)
-    gpuOff='';
+    gpuOff=''; gpuRetries=0; if(gpuRetryT){ clearTimeout(gpuRetryT); gpuRetryT=null; }
     engine.resetFrame();   // bord schimbat -> urmatorul cadru trebuie trimis integral
     job=null; if(GC) try { GC(); } catch(e){}
     try { applyFps(); } catch(e){}
@@ -1231,7 +1244,7 @@ function startEngine(ctx){
   engine.refreshAll = function(){
     var now=Date.now(); if(now-(engine.refreshAt||0)<4000) return;
     engine.refreshAt=now; selAt=now; DBG('refresh cluster');
-    engine.renderErr=null; gpuOff=''; gpuTextOff=''; REFUSED.length=0;
+    engine.renderErr=null; gpuOff=''; gpuTextOff=''; gpuRetries=0; REFUSED.length=0;
     try { R.clearImageCache(); } catch(e){}
     job=null; thumbR=null;   // miniaturile raman: depind doar de continutul bordului
     engine.resetFrame();
@@ -1370,6 +1383,7 @@ function startEngine(ctx){
     var gl='GPU: ';
     if(gpu){ gl+=(gpu.live?'LIVE ':'pregatire ')+gpu.pieces.length+' piese, aratate='+gpu.shownCount()+' msg/s='+fmt(gpu.sent/el,0)+' asset='+fmt(gpu.assetBytes/1048576,2)+'MB treapta='+gpu.level+' prep='+gpu.prepMs+'ms'; }
     else gl+='OPRIT'+(gpuOff?' motiv: '+gpuOff:'')+' setare='+get('gpu');
+    if(gpuRetries||gpuLastWhy) gl+=' | reincercari auto='+gpuRetries+'/2'+(gpuLastWhy?' ultimul motiv: '+gpuLastWhy.slice(0,60):'');
     L.push('>>> '+gl);
     var rs=Math.max(0.001,(Date.now()-CARRATE.since)/1000);
     L.push('>>> RITM: buget_platforma='+budgetCap+'KB/s noi_ne_tinem_sub='+fmt(Math.max(500,budgetCap)*0.55,0)+'KB/s pauze='+PACE.paced+' socket_plin='+PACE.blocked+' | op max(ms): '+Object.keys(OPMAX).map(function(k){ return k+'='+Math.round(OPMAX[k]); }).join(' '));
