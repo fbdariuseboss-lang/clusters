@@ -147,18 +147,18 @@ function startEngine(ctx){
      Fara fisier: straturile '@car' si ecranul aplicatiei arata locul tinut "POZA MASINII" (render_design.drawCarPhoto). */
   var CARPHOTO_F = (ctx.dataDir || '.') + '/car.png';
   /* 4 unghiuri (extract-car-image / 'Poza masinii'): car.png = '@car', car2.png = '@car2', car3.png = '@car3', car4.png = '@car4'.
-     Fiecare se citeste doar cand fisierul s-a schimbat (amprenta); lipsa = placeholder. Intoarce amprenta lui car.png (ecranul principal). */
+     Fiecare se citeste doar cand fisierul s-a schimbat (amprenta); lipsa = placeholder. Intoarce amprenta lui car2.png (ecranul principal de pe navigatie arata @car2). */
   var CARPHOTO_SLOTS = [['@car','car.png'],['@car2','car2.png'],['@car3','car3.png'],['@car4','car4.png']];
   function loadCarPhoto(){
     var fsm=require('fs'), first='';
     CARPHOTO_SLOTS.forEach(function(x, i){ var st=''; try { st=R.loadCarPhotoAs(fsm, (ctx.dataDir || '.') + '/' + x[1], x[0]); } catch(e){}
-      if(i===0) first=st; else if(st && st!==(loadCarPhoto.seen[x[0]]||'')){ loadCarPhoto.seen[x[0]]=st; if(typeof engine!=='undefined' && engine && engine.resetFrame) engine.resetFrame(); } });   // la pornire engine nu exista inca
+      if(i===1) first=st; if(st && st!==(loadCarPhoto.seen[x[0]]||'')){ loadCarPhoto.seen[x[0]]=st; if(typeof engine!=='undefined' && engine && engine.resetFrame) engine.resetFrame(); } });   // la pornire engine nu exista inca
     return first;
   }
   loadCarPhoto.seen = {};
   loadCarPhoto();
 
-  var engine = { loadCarPhoto:loadCarPhoto, drawCarPhoto:function(cv,x,y,w,h){ return R.drawCarPhoto(cv,x,y,w,h,1); }, widgetIdx:0, curDesign:null, selectedId:null, boards: (data.designs||[]) };
+  var engine = { loadCarPhoto:loadCarPhoto, drawCarPhoto:function(cv,x,y,w,h){ return R.drawCarPhoto(cv,x,y,w,h,1,'@car2'); }, widgetIdx:0, curDesign:null, selectedId:null, boards: (data.designs||[]) };
   /* PRIMA CONFIGURARE: pana nu e salvata, nu se poate alege un bord. Valorile stau in setarile aplicatiei, aici doar faptul ca s-a facut. */
   var SETUPF = (ctx.dataDir || '.') + '/setup.json';
   engine.setupOk={}; engine.setupRev=0; engine.setupDone=false;
