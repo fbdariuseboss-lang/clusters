@@ -78,7 +78,7 @@ module.exports = function (opt) {
     txt(c, opt.clip(c, s.title, 28, w - 60, 'bold'), x + 34, y + 55, 28, s.level === 'err' ? col : INK);
     txt(c, opt.clip(c, s.detail, 16, w - 60), x + 34, y + 73, 16, MUT, 'label');
     if (s.level === 'busy' && s.pct != null) { c.fillRect(x + 34, y + h - 4, w - 68, 3, EDGE); c.fillRect(x + 34, y + h - 4, Math.round((w - 68) * s.pct / 100), 3, col); }
-    if (more) { txt(c, 'DETALII >', x + w - 24 - width(c, 'DETALII >', 16), y + 27, 16, col); c.target(x, y, w, h, function () { engine.ui.tab = 'err'; }, 'top:err', 16); }
+    if (more) { txt(c, 'DETALII >', x + w - 24 - width(c, 'DETALII >', 16), y + 27, 16, col); if (!menuOpen) c.target(x, y, w, h, function () { engine.ui.tab = 'err'; }, 'top:err', 16); }
   }
 
   /* un bord: doar previzualizarea si numele sub ea; b = null -> OFF (bordul din fabrica) */
@@ -90,24 +90,51 @@ module.exports = function (opt) {
       else { c.fillRect(x, y, w, h, DARK); center(c, '...', x + w / 2, y + h / 2 + 6, 22, MUT); }
       var s = active ? engine.status() : null;
       if (s && s.level === 'busy') c.fillRect(x, y + h - 4, Math.round(w * (s.pct || 5) / 100), 4, opt.levelColors.busy);
-      if (engine.motor && (b.engine || 'petrol') === engine.motor) txt(c, 'RECOMANDAT', x, y - 8, 13, CYAN);
+      var vl = engine.variantList ? engine.variantList(b) : [];
+      if (engine.motor && (vl.length ? vl.indexOf(engine.motor) >= 0 : (b.engine || 'petrol') === engine.motor)) txt(c, 'RECOMANDAT', x, y - 8, 13, CYAN);
+      if (vl.length > 1 && active) { var vn = VNAME[engine.variantNow(b)] || ''; txt(c, vn, x + w - width(c, vn, 13) - 6, y + 16, 13, CYAN); }
     } else {
       c.fillRect(x, y, w, h, DARK);
       var mx = x + w / 2, my = y + h / 2 + 3; c.arc(mx, my, 18, 23, -60, 240, active ? RED : MUT); c.line(mx, my - 29, mx, my - 6, 5, active ? RED : MUT);
     }
     c.strokeRoundRect(x, y, w, h, 2, active ? 3 : 1, active ? RED : EDGE);
     center(c, opt.clip(c, b ? (b.name || b.id) : 'OFF', 18, w, 'bold'), x + w / 2, y + h + 26, 18, active ? WHITE : MUT);
-    c.target(x, y, w, h + 34, function () { engine.setSelected(b ? b.id : null); }, 'board:' + (b ? b.id : 'OFF'), 4);
+    if (!engine.variantMenu) c.target(x, y, w, h + 34, function () { if (b && engine.pickBoard) engine.pickBoard(b); else engine.setSelected(b ? b.id : null); }, 'board:' + (b ? b.id : 'OFF'), 4);
+  }
+
+  var menuOpen = false;
+  var VNAME = { petrol: 'BENZINA', diesel: 'DIESEL', hybrid: 'HIBRID' };
+  /* mini-meniu cu motorizarile bordului: motorul masinii primul, cu OPTIMAL */
+  function variantMenu(c, engine, dy) {
+    var b = null, i, list = engine.boards || []; for (i = 0; i < list.length; i++) if (list[i].id === engine.variantMenu) b = list[i];
+    if (!b) { engine.variantMenu = null; return; }
+    var vs = engine.variantList(b), cur = engine.variantNow(b), active = b.id === engine.selectedId;
+    var bw = 520, rh = 56, n = vs.length + 1 + (active ? 1 : 0), bh = 74 + n * (rh + 10), bx = BOX.x + (BOX.w - bw) / 2, by = Math.max(8, Math.min(H - bh - 8, 100 + dy));
+    c.fillRect(0, 0, W, H, [0, 0, 0, 170]); c.target(0, 0, W, H, function () { engine.variantMenu = null; engine.setupRev++; }, 'vmenu:bg', 2);
+    c.roundRect(bx, by, bw, bh, 16, [8, 16, 36, 245]); c.strokeRoundRect(bx, by, bw, bh, 16, 2, EDGE);
+    txt(c, opt.clip(c, (b.name || b.id), 22, bw - 40, 'bold'), bx + 24, by + 34, 22, WHITE);
+    txt(c, 'Alege motorizarea', bx + 24, by + 56, 15, MUT, 'label');
+    var y = by + 70;
+    function row(label, sub, on, best, run, key) {
+      c.roundRect(bx + 20, y, bw - 40, rh, 10, on ? RED : [20, 32, 60, 255]); if (!on) c.strokeRoundRect(bx + 20, y, bw - 40, rh, 10, 1, best ? CYAN : EDGE);
+      txt(c, label, bx + 40, y + 35, 24, WHITE);
+      if (sub) txt(c, sub, bx + bw - 40 - width(c, sub, 16), y + 34, 16, best ? CYAN : MUT);
+      c.target(bx + 20, y, bw - 40, rh, run, key, 8); y += rh + 10;
+    }
+    vs.forEach(function (v, k) { row(VNAME[v] || v, (k === 0 && engine.motor === v ? 'OPTIMAL' : '') + (v === cur && active ? (k === 0 && engine.motor === v ? '  ·  ACTIV' : 'ACTIV') : ''), v === cur && active, k === 0 && engine.motor === v, function () { engine.setSelected(b.id, v); }, 'vmenu:' + v); });
+    if (active) row('OFF (opreste bordul)', '', false, false, function () { engine.variantMenu = null; engine.setSelected(b.id); }, 'vmenu:off');
+    row('Anuleaza', '', false, false, function () { engine.variantMenu = null; engine.setupRev++; }, 'vmenu:cancel');
   }
 
   /* sageata simpla, fara caseta; zona de atingere e mai mare decat desenul */
   function arrow(c, cx, cy, dir, run, key) {
     c.line(cx - 6 * dir, cy - 14, cx + 6 * dir, cy, 3, INK); c.line(cx + 6 * dir, cy, cx - 6 * dir, cy + 14, 3, INK);
-    c.target(cx - 18, cy - 46, 36, 92, run, key, 6);
+    if (!menuOpen) c.target(cx - 18, cy - 46, 36, 92, run, key, 6);
   }
 
   return function draw(c, engine) {
     var ex = c.extra || 0, dy = ex >> 1;   // ex: cat are ecranul sub pagina aplicatiei (0 in aspectul standard)
+    menuOpen = !!(engine.variantMenu && engine.variantList);
     var d = background(engine, ex);
     c.clear([3, 14, 36, 255]);
     if (d) opt.picture(c, 7500, d, W, H + ex, 0, 0, W, H + ex);
@@ -124,10 +151,11 @@ module.exports = function (opt) {
     txt(c, page, BOX.x + BOX.w - width(c, page, 22), 390 + dy, 22, INK);
     if (!(engine.boards || []).length) txt(c, 'Niciun bord inca. Trimite din Configurator (buton UPDATE).', BOX.x, 350 + dy, 18, [255, 180, 70, 255], 'label');
 
+    if (engine.variantMenu && engine.variantList) { variantMenu(c, engine, dy); return; }
     // butoanele sunt desenate in fundal (home_bg.js): aici doar zonele de atingere
     c.target(666, 430 + ex, 248, 76, function () { engine.ui.tab = 'boards'; }, 'top:boards', 6);
     c.target(995, 430 + ex, 249, 76, function () { engine.ui.tab = 'set'; }, 'top:set', 6);
-    c.target(1312, 430 + ex, 250, 76, function () { engine.ui.tab = 'logs'; engine.logMode = 'live'; }, 'top:logs', 6);
+    c.target(1312, 430 + ex, 250, 76, function () { engine.ui.tab = 'logs'; engine.logMode = 'lag'; }, 'top:logs', 6);
   };
 };
 module.exports.decodePng = decodePng;   // pentru teste

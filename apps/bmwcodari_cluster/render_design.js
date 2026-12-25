@@ -1783,7 +1783,20 @@ module.exports = function (CanvasMod) {
   }
   // diagnostic memorie: cate imagini sunt decodate acum si cati MB ocupa pixelii lor (4 octeti/pixel)
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
-  return { steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, cutBounds: cutBounds, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
+  /* MOTORIZARE (variants): un strat sau grup poate fi legat de motorizari ('diesel','petrol','hybrid'). Lista goala/lipsa = apare la toate.
+     Filtrul e PRIMUL: ce nu apartine motorizarii alese se scoate din arbore inainte de orice (conditii, incarcare imagini, GPU),
+     deci nu mai apare indiferent de conditii si nici nu ocupa memorie. Intoarce aceeasi design daca nu e nimic de scos. */
+  var VARIANTS = ['diesel','petrol','hybrid'];
+  function inVariant(n, v){ var a=n&&n.variants; return !(a && a.length && a.indexOf(v)<0); }
+  function hasVariants(list){ for(var i=0;i<(list||[]).length;i++){ var n=list[i]; if(n.variants&&n.variants.length) return true; if(n.children&&hasVariants(n.children)) return true; } return false; }
+  function filterList(list, v){ var out=[]; for(var i=0;i<list.length;i++){ var n=list[i]; if(!inVariant(n,v)) continue;
+      if(n.children){ var c=filterList(n.children, v), g={}; for(var k in n) g[k]=n[k]; g.children=c; out.push(g); } else out.push(n); } return out; }
+  function filterVariant(design, v){
+    if(!design || !v || (!hasVariants(design.root) && !(design.variants && design.variants.length))) return design;
+    var d={}; for(var k in design) d[k]=design[k];
+    d.root=filterList(design.root, v); d.engine=v; d._variant=v; return d;
+  }
+  return { filterVariant: filterVariant, inVariant: inVariant, VARIANTS: VARIANTS, steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, cutBounds: cutBounds, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad, vert: mbarVert }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; },
     loadCarPhoto: loadCarPhoto, loadCarPhotoAs: loadCarPhotoAs, drawCarPhoto: drawCarPhoto,
     setCarPhoto: function(dataUrl){ _carPhotos['@car']=dataUrl||null; _carStamps['@car']=null; },

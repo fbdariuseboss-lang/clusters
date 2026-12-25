@@ -165,6 +165,27 @@ function startEngine(ctx){
   try { engine.setupDone = !!JSON.parse(require('fs').readFileSync(SETUPF,'utf8')).done; } catch(e){}
   engine.finishSetup=function(){ engine.setupDone=true; engine.setupRev++; try { require('fs').writeFileSync(SETUPF, JSON.stringify({ done:true })); } catch(e){ log.warn('setup: '+(e&&e.message||e)); } };
   try { engine.selectedId = (JSON.parse(fs.readFileSync(SEL,'utf8'))||{}).id || null; } catch(e){}
+  /* MOTORIZARI: un bord poate avea mai multe motorizari (design.variants = ['diesel','petrol',...]); straturile/grupurile legate de alta
+     motorizare se scot din arbore (R.filterVariant) inainte de orice. Alegerea se tine pe bord in variants.json; fara alegere se ia motorul detectat. */
+  var VARF = (ctx.dataDir || '.') + '/variants.json', varSel = {}, motor0 = null;
+  try { varSel = JSON.parse(fs.readFileSync(VARF,'utf8')) || {}; } catch(e){}
+  try { motor0 = (JSON.parse(fs.readFileSync((ctx.dataDir||'/tmp')+'/motor.json','utf8'))||{}).type || null; } catch(e){}
+  var viewCache = new WeakMap(), viewRaw = new WeakMap();
+  function variantsOf(raw){ var a=(raw && raw.variants)||[], o=[]; for(var i=0;i<a.length;i++) if(R.VARIANTS.indexOf(a[i])>=0 && o.indexOf(a[i])<0) o.push(a[i]); return o; }
+  function variantFor(raw){
+    var vs=variantsOf(raw); if(!vs.length) return null;
+    var sel=varSel[raw.id]; if(sel && vs.indexOf(sel)>=0) return sel;
+    var m=engine.motor||motor0; if(m && vs.indexOf(m)>=0) return m;
+    return (raw.engine && vs.indexOf(raw.engine)>=0) ? raw.engine : vs[0];
+  }
+  /* bordul cum se randeaza: acelasi obiect cat timp bordul si motorizarea nu se schimba (alte parti compara obiectele) */
+  function viewOf(raw){
+    if(!raw) return null;
+    var v=variantFor(raw), c=viewCache.get(raw);
+    if(c && c.v===v) return c.d;
+    var d=R.filterVariant(raw, v||null); viewCache.set(raw, { v:v, d:d }); if(d!==raw) viewRaw.set(d, raw); return d;
+  }
+  function rawOf(d){ return (d && viewRaw.get(d)) || d; }
   /* PROTECTIE LA CRASH-LOOP: cand alegi un bord scriem un marcaj; il stergem dupa 45 s de mers stabil sau la o oprire curata.
      Daca la pornire marcajul inca exista, aplicatia s-a oprit cu acel bord -> il punem MEREU la loc.
      Prima data la fel ca inainte (poate doar a adormit masina); a 2-a si a 3-a la rand intr-un mod mai sigur;
@@ -216,10 +237,10 @@ function startEngine(ctx){
       var list=(engine.boards||[]), b=null;
       for(var i=0;i<list.length;i++) if(engine.thumbs[list[i].id]===undefined){ b=list[i]; break; }
       if(!b){ if(thumbR){ thumbR=null; } return; }
-      try { var saved=require('zlib').inflateSync(fs.readFileSync(thumbFile(b))); if(saved.length===TW*TH*4){ engine.thumbs[b.id]=new Uint8Array(saved); engine.thumbsVer++; return; } } catch(e){}
+      try { var saved=require('zlib').inflateSync(fs.readFileSync(thumbFile(viewOf(b)))); if(saved.length===TW*TH*4){ engine.thumbs[b.id]=new Uint8Array(saved); engine.thumbsVer++; return; } } catch(e){}
       if(!thumbMayBuild()) return;
       thumbR=thumbR||makeRenderer(CanvasMod);
-      job={ b:b, cv:new CanvasMod.Canvas(W,H), st:{ staticCache:true, freeStatic:true, asyncDecode:true } };
+      job={ b:viewOf(b), cv:new CanvasMod.Canvas(W,H), st:{ staticCache:true, freeStatic:true, asyncDecode:true } };
     }
     try {
       if(!thumbMayBuild()) return;
@@ -238,8 +259,8 @@ function startEngine(ctx){
     if(safeStart) return null;
     var vin=(curVin||'').toUpperCase();
     for(var i=0;i<(data.vehicles||[]).length;i++){ var v=data.vehicles[i], want=(v.vin||'').toUpperCase();
-      if(want&&vin&&(vin===want||vin.slice(-want.length)===want)) return v.design==='OFF'?null:(byId(v.design)||null); }
-    if(engine.selectedId){ var s=byId(engine.selectedId); if(s) return s; }
+      if(want&&vin&&(vin===want||vin.slice(-want.length)===want)) return v.design==='OFF'?null:(viewOf(byId(v.design))||null); }
+    if(engine.selectedId){ var s=byId(engine.selectedId); if(s) return viewOf(s); }
     return null;   // la instalare NU punem nimic automat (ignoram "active" din designs.json); userul alege din launcher
   }
   /* Incarcarea bordului (decodare imagini + coacerea fundalului) se face acum INCREMENTAL in
@@ -314,7 +335,7 @@ function startEngine(ctx){
     if(forced==='hybrid') motorPhev=true;
     var t=motorPhev ? 'hybrid' : (MOTOR_T[raw]||null);
     if(!t || t===engine.motor) return;
-    engine.motor=t; diagAdd('motor: '+t+' (brut '+motorRaw+')');
+    engine.motor=t; diagAdd('motor: '+t+' (brut '+motorRaw+')'); try { if(typeof reviewCur==='function') reviewCur(); } catch(e){}
     try { fs.writeFileSync(MOTOR_F, JSON.stringify({ type:t, phev:motorPhev })); } catch(e){}
   }
   engine.motorText=function(){ return 'motor: '+({ petrol:'BENZINA', diesel:'DIESEL', hybrid:'HIBRID', electric:'ELECTRIC' }[engine.motor]||'necunoscut')+' (brut '+motorRaw+(motorPhev?', moduri plug-in':'')+')'; };
@@ -1097,11 +1118,13 @@ function startEngine(ctx){
   }
 
   // apelat din launcher (start) la tap pe un bord
-  engine.setSelected = function(id){
+  engine.setSelected = function(id, variant){
     if(id && !engine.setupDone){ if(engine.ui) engine.ui.tab='boards'; engine.setupRev++; return; }
-    engine.selectedId = (id && id===engine.selectedId && !safeStart) ? null : (id||null);   // null sau re-tap pe activ = OFF
+    engine.variantMenu=null;
+    if(id && variant){ var rv=byId(id); if(rv && variantsOf(rv).indexOf(variant)>=0){ varSel[id]=variant; try { fs.writeFileSync(VARF, JSON.stringify(varSel)); } catch(e){} delete engine.thumbs[id]; engine.thumbsVer++; } else variant=null; }
+    engine.selectedId = (id && id===engine.selectedId && !safeStart && !variant) ? null : (id||null);   // null sau re-tap pe activ = OFF
     safeStart=false; selAt=Date.now(); rssPeak=0; persistSel(); armSel(engine.selectedId); DBG('ales bord '+engine.selectedId+' mod sigur '+safeLvl());
-    engine.curDesign = engine.selectedId ? byId(engine.selectedId) : null;
+    engine.curDesign = engine.selectedId ? viewOf(byId(engine.selectedId)) : null;
     try { R.clearImageCache(); } catch(e){}   // bord schimbat -> elibereaza imaginile bordului vechi
     loadCarPhoto();   // relua poza masinii (poate fi mai noua decat cea citita la pornire)
     gpuOff=''; gpuRetries=0; if(gpuRetryT){ clearTimeout(gpuRetryT); gpuRetryT=null; }
@@ -1113,6 +1136,24 @@ function startEngine(ctx){
     log.info('bmwcodari: selectat ' + (engine.curDesign?('"'+(engine.curDesign.name||engine.curDesign.id)+'"'):'OFF'));
   };
 
+  /* ecranul principal: bord cu mai multe motorizari -> mini-meniu (motorul masinii primul, cu OPTIMAL); altfel se alege direct */
+  engine.variantList = function(b){
+    var vs=variantsOf(b), m=engine.motor||motor0, o=[]; if(m && vs.indexOf(m)>=0) o.push(m);
+    vs.forEach(function(v){ if(o.indexOf(v)<0) o.push(v); }); return o;
+  };
+  engine.variantNow = function(b){ return b ? variantFor(b) : null; };
+  engine.pickBoard = function(b){
+    if(!b) return engine.setSelected(null);
+    if(engine.setupDone && variantsOf(b).length>1){ engine.variantMenu=b.id; engine.setupRev++; return; }
+    engine.setSelected(b.id);
+  };
+  function reviewCur(){   // motorul s-a aflat dupa pornire: daca bordul activ nu are alegere salvata, ia motorizarea potrivita
+    var raw=rawOf(engine.curDesign); if(!raw) return;
+    var nv=viewOf(raw); if(nv===engine.curDesign) return;
+    engine.curDesign=nv; try { R.clearImageCache(); } catch(e){} engine.resetFrame(); job=null;
+    if(car){ try { car.setRedline(redlineFor(nv)); } catch(e){} }
+    delete engine.thumbs[raw.id]; engine.thumbsVer++;
+  }
   /* REFRESH CLUSTER (butonul de pe ecranul principal): goleste ce tinem in memorie, reface legaturile cu ceasurile
      (clientul isi retrimite singur straturile), reciteste poza masinii si bordurile. Aplicatia nu se inchide. */
   engine.refreshAll = function(){
@@ -1152,7 +1193,7 @@ function startEngine(ctx){
     var vehSame=!Array.isArray(nd.vehicles) || JSON.stringify(nd.vehicles)===JSON.stringify(data.vehicles||[]);
     if(same && vehSame) return true;                       // nimic nou
     var curId=engine.curDesign?engine.curDesign.id:null, oldCur=engine.curDesign, curSame=curId!=null && nf[curId]===fps0[curId];
-    if(curSame){ for(var ci=0;ci<nd.designs.length;ci++) if(nd.designs[ci].id===curId) nd.designs[ci]=oldCur; }   // pastram obiectul activ
+    if(curSame){ for(var ci=0;ci<nd.designs.length;ci++) if(nd.designs[ci].id===curId) nd.designs[ci]=rawOf(oldCur); }   // pastram obiectul activ
     fps0=nf;
     data.designs = nd.designs;
     if(Array.isArray(nd.vehicles)) data.vehicles = nd.vehicles;
@@ -1670,7 +1711,7 @@ mgu.run({
         var st=engine.gpuState?engine.gpuState():null, busy=engine.preparing&&engine.preparing();
         if(engine.ui.tab==='boards' && !busy && engine.thumbStep) engine.thumbStep();   // o bucata de miniatura, nu in timp ce pregatim ceasul
         var now=Date.now(), L=engine.logState||{};
-        var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length, engine.logPage||0, engine.logMode, engine.liveFrozen, engine.crashVer||0, engine.huSec, engine.huPage||0, engine.ui.tab==='hu'?engine.huState():0, engine.huSavedAt||0, engine.boardPage||0, engine.motor||'', engine.setPage||0, engine.setupRev||0, engine.setupDone?1:0, Date.now()-(engine.refreshAt||0)<2500?1:0, engine.lagVer||0, engine.ui.tab==='boards'?engine.loadCarPhoto():0, engine.recVer||0, JSON.stringify(engine.status()), engine.settingsObj?JSON.stringify(engine.settingsObj.values):0,
+        var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length, engine.logPage||0, engine.logMode, engine.liveFrozen, engine.crashVer||0, engine.variantMenu||'', engine.curDesign?engine.curDesign._variant||'':'', engine.boardPage||0, engine.motor||'', engine.setPage||0, engine.setupRev||0, engine.setupDone?1:0, Date.now()-(engine.refreshAt||0)<2500?1:0, engine.lagVer||0, engine.ui.tab==='boards'?engine.loadCarPhoto():0, engine.recVer||0, JSON.stringify(engine.status()), engine.settingsObj?JSON.stringify(engine.settingsObj.values):0,
           (engine.ui.tab==='logs' && (engine.logMode==='lag' || engine.logMode==='data')) ? (now/1000)|0 : 0].join('|');   // LIVE: o data pe secunda
         var reopened=now-tickAt>1000; tickAt=now;
         if(key===drawnKey && !reopened && now-drawnAt<(engine.ui.tab==='boards'?15000:3000)) return;   // ecranul cu fundal foto costa mai mult de desenat
