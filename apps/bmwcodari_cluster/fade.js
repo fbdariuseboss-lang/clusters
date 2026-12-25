@@ -9,7 +9,7 @@
  *   go()            bordul e gata: urca in FADE_MS
  * Node 8.16.2.
  */
-var FADE_MS = 900, STEP_MS = 50, MAX_WAIT_MS = 10000;
+var FADE_MS = 900, STEP_MS = 50, MAX_WAIT_MS = 30000;   // doar plasa: bordul se arata cand TOT e gata (main.js), nu dupa un timp fix
 
 function wrapShader(fs) {
     if (typeof fs !== 'string' || !/void\s+main\s*\(\s*\)/.test(fs)) return null;
@@ -70,11 +70,13 @@ function create(log) {
             /* orice s-ar intampla la incarcare, bordul nu ramane invizibil */
             guard = setTimeout(function () { if (armed) { armed = false; log('fade-in: incarcarea dureaza, pornesc oricum'); run(); } }, MAX_WAIT_MS);
         },
-        /* o mica pauza ca piesele urcate sa ajunga pe ecran inainte sa urcam opacitatea */
-        go: function () {
+        /* instant=true: fara animatie (Opening animation = OFF), dar tot dupa incarcare completa.
+           o mica pauza ca piesele urcate sa ajunga pe ecran inainte sa urcam opacitatea */
+        go: function (instant) {
             if (!armed) return;
             armed = false;
-            settle = setTimeout(run, 250);
+            clear();
+            settle = setTimeout(instant ? function () { clear(); all(1); log('bord afisat (fara animatie)'); } : run, 250);
         },
         waiting: function () { return armed; },
         value: function () { return k; }
