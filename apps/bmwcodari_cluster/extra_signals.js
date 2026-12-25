@@ -291,6 +291,7 @@ module.exports=function(deps){
     (cons.all||[]).forEach(function(x){ o.push(('NOU DRUM '+x).slice(0,118)); });
     return o;
   }
+  X.tripLines=function(){ X.all(); return tripLines(); };
   X.lines=function(){
     X.all();
     var s=X.sport();

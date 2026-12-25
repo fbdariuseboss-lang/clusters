@@ -18,51 +18,6 @@ var fs = require('fs');
 try { require('v8').setFlagsFromString('--optimize_for_size'); } catch(e){}
 /* buffer circular de diagnostic: tine ultimele linii (DBG + evenimente) ca sa le pot
    trimite prin butonul "Trimite loguri" (ntfy). */
-/* ---- SCAN HEADUNIT (doar citire): cauta resursele de desen ale masinii (scene .ramses/.ramres, imagini, scripturi) ca sa stim de unde
-   le putem lua. Porneste o singura data, doar cand setarea "scan_hu" = pornit; ruleaza pe bucati de ~12 ms ca sa nu blocheze bordul. ---- */
-var SCAN = { state:'oprit', roots:[], dirs:0, files:0, ext:{}, hits:[], t0:0, ms:0, err:'', big:[], tops:[], apps:[], par:[], catN:0 };
-function scanHeadunit(done){
-  var ROOTS=['/var/opt/public','/usr/lib/oap-mainapp','/usr/share','/opt','/etc','/var/opt','/usr/lib','/usr/bin','/home','/data','/srv','/mnt','/media'], SKIP=/^\/(proc|sys|dev|run|tmp)(\/|$)/;
-  var MAXF=200000, MAXD=10, MAXMS=240000, NAME=/car|vehicle|fahrzeug|exterior|body|top.?view|silhouet|bmw|x4|g02|model|ramses|scene|skin|theme|consum|verbrauch|fuel|energy|range|reichweite|trip|odometer|signal|param|config|someip|diag|did|ecu|coding|rhmi|hmi/i;
-  var EXT_OF=/\.([a-z0-9]{1,8})$/i, KEEP={ramses:1,ramres:1,png:1,svg:1,jpg:1,jpeg:1,webp:1,qml:1,tgz:1,pack:1,json:1,xml:1,js:1,conf:1,cfg:1,ini:1,yaml:1,yml:1,lua:1,sh:1,rhmi:1,bin:1,zip:1,so:0};
-  var queue=[], q0=0, cur=null, entries=null, ei=0;
-  SCAN.state='ruleaza'; SCAN.t0=Date.now(); SCAN.roots=[]; SCAN.dirs=0; SCAN.files=0; SCAN.ext={}; SCAN.hits=[]; SCAN.big=[]; SCAN.tops=[]; SCAN.apps=[];
-  ROOTS.forEach(function(r){ try { if(fs.existsSync(r)){ queue.push([r,0]); SCAN.roots.push(r); try { var lt=fs.readdirSync(r).slice(0,40); SCAN.tops.push(r+': '+lt.join(' ')); } catch(e){} } } catch(e){} });
-  ['/var/opt/public/oap','/usr/lib/oap-mainapp/preinstalled_apps','/var/opt/oap','/opt/oap'].forEach(function(r){ try { if(fs.existsSync(r)) SCAN.apps.push(r+': '+fs.readdirSync(r).slice(0,80).join(' ')); } catch(e){} });
-  function finish(why){ SCAN.state='gata ('+why+')'; SCAN.ms=Date.now()-SCAN.t0;
-    try { var out=['# scan headunit '+new Date().toISOString(), '# radacini: '+SCAN.roots.join(' '), '# dir='+SCAN.dirs+' fisiere='+SCAN.files, '# extensii: '+JSON.stringify(SCAN.ext)].concat(SCAN.tops.map(function(t){ return '# TOP '+t; }), SCAN.apps.map(function(t){ return '# APPS '+t; }), ['# --- potriviri ---']);
-      SCAN.hits.forEach(function(h){ out.push(h.size+'\t'+h.p); }); out.push('# --- cele mai mari fisiere de tip resursa ---'); SCAN.big.forEach(function(h){ out.push(h.size+'\t'+h.p); });
-      fs.writeFileSync('/tmp/bmwcodari_scan.txt', out.join('\n')+'\n'); } catch(e){ SCAN.err='scriere: '+(e&&e.message||e); }
-    try { diagAdd('SCAN gata: '+SCAN.dirs+' dir, '+SCAN.files+' fisiere, '+SCAN.hits.length+' potriviri, '+SCAN.ms+'ms'); } catch(e){}
-    if(done) done(); }
-  function tick(){
-    var end=Date.now()+12;
-    try {
-      while(Date.now()<end){
-        if(SCAN.files>=MAXF) return finish('limita fisiere');
-        if(Date.now()-SCAN.t0>MAXMS) return finish('limita timp');
-        if(!cur){ if(q0>=queue.length) return finish('complet'); cur=queue[q0++]; entries=null; ei=0;
-          try { entries=fs.readdirSync(cur[0]); SCAN.dirs++; } catch(e){ entries=[]; } }
-        if(ei>=entries.length){ cur=null; continue; }
-        var name=entries[ei++], p=cur[0]+(cur[0]==='/'?'':'/')+name, st=null;
-        try { st=fs.lstatSync(p); } catch(e){ continue; }
-        if(st.isSymbolicLink()) continue;
-        if(st.isDirectory()){ if(cur[1]<MAXD && !SKIP.test(p)) queue.push([p,cur[1]+1]); continue; }
-        if(!st.isFile()) continue;
-        SCAN.files++;
-        var m=EXT_OF.exec(name), x=m?m[1].toLowerCase():'(fara)';
-        SCAN.ext[x]=(SCAN.ext[x]||0)+1;
-        if(KEEP[x]){
-          if(NAME.test(p) && SCAN.hits.length<900) SCAN.hits.push({p:p,size:st.size});
-          if(SCAN.big.length<60 || st.size>SCAN.big[SCAN.big.length-1].size){ SCAN.big.push({p:p,size:st.size}); SCAN.big.sort(function(a,b){ return b.size-a.size; }); if(SCAN.big.length>60) SCAN.big.length=60; }
-        }
-      }
-    } catch(e){ SCAN.err='scan: '+(e&&e.message||e); return finish('eroare'); }
-    setTimeout(tick, 15);
-  }
-  setTimeout(tick, 0);
-}
-
 var DIAG_LINES = [];
 /* ultimele evenimente scrise pe disc: platforma omoara aplicatia fara avertisment, iar DIAG_LINES (in memorie) se pierde */
 var EVF='/tmp/bmwcodari_ev.txt', EV=[], PREVEV=[], evSec=0, evN=0;
@@ -118,7 +73,6 @@ var LagProbe = null; try { LagProbe = require('./lag_probe.js'); } catch(e){ DBG
 function kitJson(n){ try { return JSON.parse(require('fs').readFileSync(require('path').join(__dirname,'kit',n),'utf8'))||{}; } catch(e){ return {}; } }
 var INST=kitJson('instances.json'), MISSING=kitJson('missing-interfaces.json');
 function instFor(iface){ var x=INST[iface]; if(Array.isArray(x)) x=x[0]; return x && x!=='*' ? String(x) : (/HmiMediaState$/.test(iface) ? 'HMI_CID' : '1'); }
-var CarProbe = null; try { CarProbe = require('./car_probe.js'); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); }
 var VER = (kitJson('app-spec.json')||{}).version || '?';
 function installLine(){ var k=Object.keys(MISSING); return 'NOU INSTALARE: ' + (k.length ? 'scoase de masina: '+k.map(function(s){ return s.replace(/de\.bmw\.[a-z.]*\./g,''); }).join(' | ') : 'nimic scos') + ' | media pe instanta ' + instFor('de.bmw.infotainment.hmi.hmimediastate.HmiMediaState'); }
 var Waze = null; try { Waze = require('./waze.js'); } catch(e){ /* waze optional */ }
@@ -555,7 +509,7 @@ function startEngine(ctx){
   }
   /* cele doua moduri de schimbare a widgetului (setarea widget_mode) */
   var CURTAIN=require('./widget_curtain.js')({ log:function(t){ DBG('widget: '+t); }, connect:function(){ return new ClusterRender(ctx.spec.id+'_3', DEFAULT_PATH); } });
-  function hiddenMode(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('widget_mode'))!=='optimizat'; } catch(e){ return true; } }
+  function hiddenMode(){ return true; }   // bordul se incarca ascuns si apare cand e gata (fost setarea widget_mode)
   /* schimbare de widget cu strat ascuns: in loc de cadrul intreg urcam intai stratul; cadrul pleaca dupa ce stratul apare */
   function hideSwap(src, rects, rate){
     if(SW.stage()!=='render' || !hiddenMode() || !rects || !rects.length || !(gpu&&gpu.live)) return false;
@@ -579,7 +533,7 @@ function startEngine(ctx){
      treapta / range / temperatura acolo -> cutia nu mai apare. Masca se aplica in motor (render_design:
      design._stripTop). Vechea varianta (fereastra doar peste cutie) NU ajuta pe M/G22 - de aceea revenea. */
   var STRIP_TOP = 660;   // banda de jos a BMW incepe la ~y660 (bimmer-lab: backdrop-ul temei se termina la 660)
-  function keepStripOn(){ try { return (ctx.settings && ctx.settings.get && ctx.settings.get('banda_jos')) === 'on'; } catch(e){ return false; } }
+  function keepStripOn(){ return false; }
   var stripTopCur = keepStripOn() ? STRIP_TOP : null;
 
   /* Cand suntem pe OFF ascundem COMPLET layer-ul nostru (nu doar pixeli transparenti), ca
@@ -688,7 +642,7 @@ function startEngine(ctx){
     if(gpuRetries>=2) return;
     var sel=engine.selectedId, delay=gpuRetries===0?4000:20000;
     gpuRetryT=setTimeout(function(){ gpuRetryT=null;
-      if(sel!==engine.selectedId || !engine.curDesign || (ctx.settings&&ctx.settings.get&&ctx.settings.get('gpu'))==='off') return;
+      if(sel!==engine.selectedId || !engine.curDesign || false) return;
       gpuRetries++; DBG('GPU reincercare automata '+gpuRetries+'/2 dupa: '+gpuLastWhy);
       gpuOff=''; engine.resetFrame(); }, delay);
     if(gpuRetryT.unref) gpuRetryT.unref();
@@ -717,8 +671,8 @@ function startEngine(ctx){
     } catch(e){ DBG('conexiunea 2: '+(e&&e.message||e)); cr2=null; }
     return cr2;
   }
-  function gpuTextWanted(){ try { return !safeLvl() && !gpuTextOff && !!FontsMod && (ctx.settings && ctx.settings.get && ctx.settings.get('gpu_text'))!=='off'; } catch(e){ return false; } }
-  function gpuWanted(){ try { return !safeLvl() && !!GpuLayers && !!curQuant && !gpuOff && (ctx.settings && ctx.settings.get && ctx.settings.get('gpu'))!=='off'; } catch(e){ return false; } }
+  function gpuTextWanted(){ try { return !safeLvl() && !gpuTextOff && !!FontsMod; } catch(e){ return false; } }
+  function gpuWanted(){ try { return !safeLvl() && !!GpuLayers && !!curQuant && !gpuOff; } catch(e){ return false; } }
   function gpuReset(){ if(gpu){ try { gpu.drop(); } catch(e){} } gpu=null; gpuTried=false; }
   /* semnalele pregatite o data si refolosite de bucla principala si de placa video (inainte: de ~50 ori pe secunda) */
   var sigC=null, sigAt=0;
@@ -864,117 +818,11 @@ function startEngine(ctx){
     try { rehostMap(); } catch(e){}
     [2000,6000].forEach(function(ms){ var tt=setTimeout(function(){ try { if(waze && !waze.up) rehostMap(true); } catch(e){} }, ms); if(tt.unref) tt.unref(); });
   }
-  var wTimer=null;
-  function applyWidgetAuto(){
-    try { if(wTimer){ clearInterval(wTimer); wTimer=null; } } catch(e){}
-    var s=parseInt((ctx.settings&&ctx.settings.get&&ctx.settings.get('widget_auto'))||'0',10)||0;
-    if(s>0){ wTimer=setInterval(function(){ engine.nextWidget('auto '+s+'s'); }, s*1000); if(wTimer.unref) wTimer.unref(); }
-  }
-  applyWidgetAuto();
-  /* butonul BC de pe maneta: cautam in catalogul SOME/IP al unitatii semnale cu nume de buton si le scriem in raport,
-     ca sa-l putem lega (engine.onBcButton). Nimic nu se citeste de acolo in afara de nume. */
-  /* DIAGNOSTIC CATALOG SOME/IP (doar cand setarea "Scaneaza headunit" e pornita). Citirea JSON + parcurgerea pe bucati de ~6 ms: inainte
-     parcurgerea facea o singura bucata de 3,3 s (blocaj "din afara randarii") -> platforma omora aplicatia la fiecare pornire. */
-  engine.bcCandidates=[]; engine.gearCandidates=[]; engine.hibCandidates=[]; engine.catInfo='catalog: oprit (porneste "Scaneaza headunit" ca sa-l citesti)';
-  var CATF='/etc/oap/someip/someip-interfaces.json';
-  function catalogDiag(done){
-    if(!fs.existsSync(CATF)){ engine.catInfo='catalog SOME/IP negasit'; SCAN.par.push('catalog negasit'); return done&&done(); }
-    var cat=JSON.parse(fs.readFileSync(CATF,'utf8'));
-    var reBC=/steer|lenkrad|wheel|\bmfl\b|multifunc|stalk|indicator|blink|hebel|lever|bordcomp|\bobc\b|\bbc[A-Z_]|trip|kombi|cluster|scroll|taste|button|paddle/i,
-        reG=/gearbox|getriebe|transmission|gearshift|shiftprog|sportprog|manualmode|manuell|tipptronic|tiptronic|driveprog|gearselect|gearlever|wahlhebel|schalt|gearprogram|gearmode/i,
-        noise=/DtcEnum|ErrorMemory|Roof|Window|Seat|Mirror|Harman|harman|datatypes\.com\./,
-        reH=/hybrid|\bhv[A-Z_ ]|hvbatt|batt|stateofcharge|\bsoc\b|chargelevel|chargestate|charging|ladezustand|ladung|ladestand|elektr|electric|\bev[A-Z_]|ereichweite|reichweite|rangeelec|phev|akku|traction|ecopro|ebox|kwh/i,
-        rePar=/consum|verbrauch|fuel|kraftstoff|range|reichweite|trip|energy|energie|odometer|kilometer|mileage|average|durchschnitt|tire|reifen|pressure|door|tuer|lamp|light|licht|outsidetemp|oil|speed|rpm|torque|power|batt|charge|climate|park|lane|cruise|navigation|route|\beta\b|exterior|vehiclestate|statusnew/i;
-    var seenH={}, seenB={}, seenG={}, seenP={}, flat=[], par=[], n=0, top=Object.keys(cat);
-    engine.catInfo='catalog: chei de sus='+top.slice(0,8).join(',')+' ('+top.length+')';
-    function sh(p){ return p.length>105?'..'+p.slice(-103):p; }
-    var stack=[{ o:cat, keys:Object.keys(cat), i:0, path:'', d:0 }];
-    function finish(){
-      SCAN.catN=n; SCAN.par=par.slice(0,400);
-      try { fs.writeFileSync('/tmp/bmwcodari_catalog.txt', flat.join('\n')+'\n'); } catch(e){ SCAN.err='scriere catalog: '+(e&&e.message||e); }
-      DBG('catalog SOME/IP: '+engine.bcCandidates.length+' BC / '+engine.gearCandidates.length+' cutie');
-      engine.bcCandidates.forEach(function(c){ diagAdd('BC candidat: '+c); }); engine.gearCandidates.forEach(function(c){ diagAdd('CUTIE candidat: '+c); }); engine.hibCandidates.forEach(function(c){ diagAdd('HIB candidat: '+c); });
-      diagAdd('CATALOG: '+n+' noduri, '+par.length+' parametri cu nume utile');
-      if(done) done();
-    }
-    function step(){
-      var end=Date.now()+6;
-      try {
-        while(Date.now()<end){
-          var fr=stack[stack.length-1]; if(!fr) return finish();
-          if(fr.i>=fr.keys.length){ stack.pop(); continue; }
-          var k=fr.keys[fr.i++], v=fr.o[k], p2=fr.path?fr.path+'.'+k:k, s3=p2.split('.').slice(-3).join('.'); n++;
-          if(fr.d<=6 && !noise.test(p2)){
-            if(reH.test(k) && !seenH[s3] && engine.hibCandidates.length<45){ seenH[s3]=1; engine.hibCandidates.push(sh(p2)); }
-            if(reG.test(k) && !seenG[s3] && engine.gearCandidates.length<40){ seenG[s3]=1; engine.gearCandidates.push(sh(p2)); }
-            else if(reBC.test(k) && !seenB[s3] && engine.bcCandidates.length<40){ seenB[s3]=1; engine.bcCandidates.push(sh(p2)); }
-          }
-          if(fr.d>=2 && rePar.test(k) && !seenP[s3]){ seenP[s3]=1; par.push(s3); }
-          if(v && typeof v==='object'){ if(fr.d>=2 && flat.length<70000) flat.push(p2); if(fr.d<7 && n<70000) stack.push({ o:v, keys:Object.keys(v), i:0, path:p2, d:fr.d+1 }); }
-          else if(flat.length<70000) flat.push(p2+'='+String(v).slice(0,60));
-          if(n>=70000){ stack.length=0; }
-        }
-      } catch(e){ engine.catInfo='catalog eroare: '+(e&&e.message||e); return done&&done(); }
-      setTimeout(step, 8);
-    }
-    setTimeout(step, 0);
-  }
-  var HUF='/tmp/bmwcodari_hu.json';   // rezultatele raman si dupa o repornire a aplicatiei
-  function huSave(){ try { fs.writeFileSync(HUF, JSON.stringify({ state:SCAN.state, dirs:SCAN.dirs, files:SCAN.files, ms:SCAN.ms, ext:SCAN.ext, hits:SCAN.hits.slice(0,300), big:SCAN.big, tops:SCAN.tops, apps:SCAN.apps, par:SCAN.par, catInfo:engine.catInfo, bc:engine.bcCandidates, gear:engine.gearCandidates, hib:engine.hibCandidates })); engine.huSavedAt=Date.now(); } catch(e){ diagAdd('scan salvare: '+(e&&e.message||e)); } }
-  try { var old=JSON.parse(fs.readFileSync(HUF,'utf8'));
-    ['state','dirs','files','ms','ext','hits','big','tops','apps','par'].forEach(function(k){ if(old[k]!=null) SCAN[k]=old[k]; });
-    engine.catInfo=old.catInfo||engine.catInfo; engine.bcCandidates=old.bc||[]; engine.gearCandidates=old.gear||[]; engine.hibCandidates=old.hib||[]; } catch(e){}
-  engine.startScan=function(){
-    if(SCAN.state==='ruleaza') return false;
-    SCAN.state='ruleaza'; SCAN.err=''; SCAN.dirs=0; SCAN.files=0; SCAN.par=[]; SCAN.hits=[]; SCAN.big=[]; SCAN.tops=[]; SCAN.apps=[];
-    engine.bcCandidates=[]; engine.gearCandidates=[]; engine.hibCandidates=[]; engine.huPage=0;
-    var go=function(){ try { scanHeadunit(huSave); } catch(e){ SCAN.state='eroare'; SCAN.err='scan: '+(e&&e.message||e); } };
-    setTimeout(function(){ try { catalogDiag(go); } catch(e){ SCAN.err='catalog: '+(e&&e.message||e); go(); } }, 300);   // intai apare "ruleaza" pe ecran
-    return true;
-  };
-  /* datele din headunit, pe sectiuni, pentru ecranul HEADUNIT. Un rand = text sau [stanga, dreapta] */
-  engine.huLines=function(sec){
-    var L=[], cut=function(p){ return p.length>100?'..'+p.slice(-98):p; };
-    var size=function(n){ return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'; };
-    var wrap=function(t){ var w=String(t).split(' '), cur='   '; w.forEach(function(x){ if(cur.length+x.length>100 && cur.trim()){ L.push(cur); cur='   '; } cur+=x+' '; }); if(cur.trim()) L.push(cur); };
-    if(SCAN.state==='oprit') return ['Nu s-a scanat inca.','Apasa SCANEAZA. Dureaza cateva minute si doar citeste, nu modifica nimic.','Pune bordul pe OFF cat scaneaza.'];
-    var all=SCAN.hits.concat(SCAN.big), seen={}, files=all.filter(function(h){ if(seen[h.p]) return false; seen[h.p]=1; return true; }).sort(function(a,b){ return b.size-a.size; });
-    var scenes=files.filter(function(h){ return /\.(ramses|ramres)$/i.test(h.p); }), imgs=files.filter(function(h){ return /\.(png|svg|jpe?g|webp)$/i.test(h.p); });
-    if(sec==='rez'){
-      L.push('=== SCANARE: '+SCAN.state+(SCAN.ms&&SCAN.state!=='ruleaza'?'  in '+Math.round(SCAN.ms/1000)+'s':''));
-      L.push(['dosare citite', String(SCAN.dirs)], ['fisiere gasite', String(SCAN.files)], ['scene 3D (masina, ceasuri)', String(scenes.length)], ['imagini interesante', String(imgs.length)], ['parametri utili in catalog', String(goodPar().length)]);
-      L.push('=== TIPURI DE FISIERE');
-      Object.keys(SCAN.ext).sort(function(a,b){ return SCAN.ext[b]-SCAN.ext[a]; }).slice(0,12).forEach(function(k){ L.push(['.'+k, String(SCAN.ext[k])]); });
-      L.push('=== CATALOG SEMNALE'); wrap(engine.catInfo||'-');
-      if(SCAN.err) L.push('!!! '+SCAN.err);
-    } else if(sec==='gfx'){
-      L.push('=== SCENE 3D  ('+scenes.length+')'); scenes.slice(0,60).forEach(function(h){ L.push(size(h.size)+'   '+cut(h.p)); });
-      L.push('=== IMAGINI  ('+imgs.length+')'); imgs.slice(0,90).forEach(function(h){ L.push(size(h.size)+'   '+cut(h.p)); });
-    } else if(sec==='apps'){
-      SCAN.apps.forEach(function(t){ var i=t.indexOf(': '); L.push('=== APLICATII in '+t.slice(0,i)); wrap(t.slice(i+2)); });
-      SCAN.tops.forEach(function(t){ var i=t.indexOf(': '); L.push('=== DOSAR '+t.slice(0,i)); wrap(t.slice(i+2)); });
-    } else if(sec==='par'){
-      var gp=goodPar(); L.push('=== PARAMETRI UTILI ('+gp.length+')');
-      for(var i=0;i<gp.length;i+=2) L.push([gp[i].slice(-70), (gp[i+1]||'').slice(-70)]);
-    } else {
-      [['CUTIE DE VITEZE',engine.gearCandidates],['BUTOANE / BC',engine.bcCandidates],['HIBRID / BATERIE',engine.hibCandidates]].forEach(function(g){ L.push('=== '+g[0]+' ('+(g[1]||[]).length+')'); (g[1]||[]).forEach(function(x){ L.push(cut(x)); }); });
-    }
-    if(Flight) L=L.map(function(l){ return typeof l==='string'?Flight.mask(l):[Flight.mask(l[0]),Flight.mask(l[1])]; });
-    return L;
-  };
-  engine.huState=function(){ return SCAN.state+(SCAN.state==='ruleaza'?'  ('+SCAN.dirs+' dosare, '+SCAN.files+' fisiere)':''); };
-  setTimeout(function(){ try { if(SCAN.state==='oprit' && ctx.settings && ctx.settings.get && ctx.settings.get('scan_hu')==='on') engine.startScan(); } catch(e){ diagAdd('scan: '+(e&&e.message||e)); } }, 60000);
   try { if(ctx.settings && ctx.settings.onChange) ctx.settings.onChange(function(k){
     if(/^unit_(speed|temp|power|dist)$/.test(k)) engine.resetFrame();
-    if(k==='widget_next') engine.nextWidget('setari');
-    if(k==='scan_hu' && ctx.settings.get('scan_hu')==='on') engine.startScan();
-    if(k==='widget_auto') applyWidgetAuto();
-    if(k==='waze_fps'){ wazeHeld=0; try { rehostMap(); } catch(e){} }
     if(k==='fps') applyFps();
     if(k==='speed_rate'){ SPD.t=0; engine.resetFrame(); }
-    if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
     if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
-    if(k==='gpu'){ gpuOff=''; engine.resetFrame(); }
     if(k==='shift_start'||k==='shift_stop') shiftClamp(k);
     if(k==='rezervor'||k==='hp'||k==='nm'||k==='vehicle_traction'){ engine.resetFrame(); }   // max-uri schimbate -> redeseneaza
   }); } catch(e){}
@@ -1002,7 +850,7 @@ function startEngine(ctx){
     saveCrash();
     var jt=setTimeout(function(){ Flight.journal(function(j){ CRASHPAGE.lines=CRASHPAGE.lines.concat(j); saveCrash(); engine.crashVer=(engine.crashVer||0)+1; }); }, 4000); if(jt.unref) jt.unref();
   }
-  engine.logMode=CRASHNOTE?'crash':'live';   // moduri: live / lag / crash / data (+ report)
+  engine.logMode=CRASHNOTE?'crash':'lag';   // moduri: live / lag / crash / data (+ report)
   /* INREGISTRARE BUTOANE: START CITIRE -> apesi functia in masina -> STOP CITIRE. Trece prin recFeed fiecare semnal citit de
      aplicatie; raman doar campurile care s-au schimbat (cele rare, adica butoanele, primele). VIN-ul si diagnoza nu intra. */
   var REC={ on:false, at:0, stop:0, last:{}, base:{}, ch:{} };
@@ -1041,16 +889,13 @@ function startEngine(ctx){
     keys.forEach(function(k){ var c=REC.ch[k]; L.push((c.n>20?'(continuu) ':'>> ')+k+': '+c.first+' -> '+c.now+'  ('+c.n+'x) valori: '+c.vals.join(', ')); });
     return L;
   };
-  /* CERCETAREA UNITATII (car_probe: cauta prin mii de foldere pana la 90 s, citeste procese, lista de semnale, test de viteza) rula
-     singura la fiecare pornire, pe un procesor deja la 100%. Acum porneste doar cand deschizi CITIRE DATE (o data). */
-  var probed=false;
-  function probeCar(){ if(probed || !CarProbe) return; probed=true; try { CarProbe.run({ renderer: cr && cr.backend ? { backend:cr.backend, targets:cr.targets } : null, carPhoto: CARPHOTO_F }); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }
   engine.dataLines=function(){
     var d=engine.curDesign, L=['=== CHECK CONTROL (notificari)'];
     L.push('stare: '+(CC.on?'MESAJ ACTIV':'fara mesaj')+' | citiri primite: '+CC.n+(CC.at?' (ultima acum '+Math.round((Date.now()-CC.at)/1000)+'s)':' (niciuna: semnalul nu a venit)')+' | brut: '+(CC.raw==null?'-':String(CC.raw).slice(0,60)));
     L.push('bord: '+(d?(d.name||d.id):'OFF')+' | decupaje "doar la notificare": '+ccHoles().length+' | decupaj aplicat acum: '+(CC.shown?'da':'nu'));
     if(!CC.log.length) L.push('niciun eveniment inca (apare cand vine un mesaj Check Control)');
     CC.log.forEach(function(x){ L.push(x); });
+    try { L.push('=== KM TOTALI SI KM DE LA CONSUM (calculatorul de bord)'); L=L.concat(X.tripLines()); } catch(e){ L.push('citire km: '+(e&&e.message||e)); }
     return L;
   };
   engine.crashLines=function(){ return CRASHPAGE ? ['=== ULTIMA OPRIRE CU BORD ACTIV (vazuta la '+CRASHPAGE.at.slice(11)+')'].concat(CRASHPAGE.lines) : ['=== Nu am inregistrat nicio cadere pana acum.']; };
@@ -1227,7 +1072,7 @@ function startEngine(ctx){
   var wazeHeld=0, mapHidden=false;
   function wazeHold(shown){
     if(!cr || !cr.ready || !cr.othersFps || !layer) return;
-    var fps=15; if(shown){ try { fps=parseInt(ctx.settings.get('waze_fps'),10)||20; } catch(e){ fps=20; } }
+    var fps=15; if(shown){ fps=20; }
     if(fps===wazeHeld) return;
     try { cr.set(layer, { others_fps:fps }); wazeHeld=fps; DBG('waze: cel mult '+fps+' cadre/s ('+(shown?'harta in widget':'harta nu e in widget')+')'); }
     catch(e){ log.warn('others_fps: '+(e&&e.message||e)); }
@@ -1367,13 +1212,6 @@ function startEngine(ctx){
   engine.logState = engine.logState || { sending:false, code:null, status:'', at:0 };
   function genCode(){ var s='ABCDEFGHJKLMNPQRSTUVWXYZ23456789', c=''; for(var i=0;i<6;i++) c+=s.charAt(Math.floor(Math.random()*s.length)); return c; }
   function fmt(n,d){ return (typeof n==='number' && isFinite(n)) ? n.toFixed(d==null?0:d) : '?'; }
-  /* parametri din catalog fara zgomot (coduri de eroare, pini, enumuri DTC...) si cu cei utili primii */
-  function goodPar(){
-    var bad=/Dtc|PortPin|ErrorCode|IdEnv|DriveState|InputParams|Backlight|\.items\.|Wrapper|Softkey|Seat|Mirror|Window|Roof/i,
-        top=/consum|verbrauch|fuel|kraftstoff|range|reichweite|energy|energie|odometer|mileage|average|durchschnitt|tire|reifen|pressure|outsidetemp|oil|torque|batt|charge|soc|trip/i;
-    var all=(SCAN.par||[]).filter(function(p){ return !bad.test(p); });
-    return all.filter(function(p){ return top.test(p); }).concat(all.filter(function(p){ return !top.test(p); }));
-  }
   /* RAPORTUL SCURT (cel de pe ecran, ~3-4 pagini): doar ce conteaza. Varianta completa (tot ce era inainte) pleaca atasata la "Trimite" si ramane in engine.logFull */
   var KEEP=/^(NOU |ROTI|motor:|CUPLU|BATERIE|bmwcodari loguri|bord=|>>> (FPS|RANDARE|GPU|blocaj)|semnale:|mod condus:|GEAR campuri|CUTIE MDrive|INCARCARE GPU|memorie:|UNITATI|PUTERE|FUEL|temp apa|HIB semnale|HIB KombiIF|HIB mod|!!!|RETEA|SCAN headunit|CATALOG:|=== SETARI|proces:|renderer:|PARAMETRI utili|  (TOP|APPS|SC|ext:) )/;
   function buildReport(code){
@@ -1381,8 +1219,6 @@ function startEngine(ctx){
     var src=full.split('\n'), out=[], i, n=0;
     for(i=0;i<src.length;i++){ var ln=src[i]; if(ln.indexOf('=== ULTIMELE EVENIMENTE')===0) break;   // jurnalul intern il tratam separat mai jos
       if(KEEP.test(ln)){ if(/^  P /.test(ln)) continue; out.push(ln); } }
-    var gp=[]; try { gp=goodPar(); } catch(e){}
-    gp.slice(0,12).forEach(function(p){ out.push('  P '+p); });
     // cele mai grele 3 secunde din istoric (lagul la accelerari)
     var worst=HIST.slice().filter(function(h){ return h.lag>100; }).sort(function(a,b){ return b.lag-a.lag; }).slice(0,3);
     if(worst.length){ out.push('=== LAG: cele mai grele secunde (acum-Xs): ');
@@ -1412,7 +1248,7 @@ function startEngine(ctx){
     var L=[];
     L.push('bmwcodari loguri '+code+'  v'+VER);
     L.push('fereastra='+fmt(el)+'s  node '+process.version+' '+process.platform);
-    L.push('setari: fps='+get('fps')+' netezire='+get('netezire')+' banda_jos='+get('banda_jos')+' demo='+get('demo'));
+    L.push('setari: fps='+get('fps')+' netezire='+get('netezire'));
     L.push('>>> FPS real(trimise)='+fmt(fpsReal,1)+'  tic timer='+fmt(fpsTick,1)+'  sarite='+skipPct+'%');
     L.push('>>> RANDARE(CPU) med='+fmt(S.frames?S.sumMs/S.frames:0,1)+'ms max='+fmt(S.maxMs)+'ms');
     L.push('>>> TRIMITERE(socket) med='+fmt(pushed?S.pushMs/pushed:0,1)+'ms max='+fmt(S.pushMax)+'ms  banda='+fmt(kbps,0)+' KB/s');
@@ -1448,21 +1284,10 @@ function startEngine(ctx){
       try { var wi=waze&&waze.info?waze.info():null; L.push('waze: hosted='+mapHosted+' up='+(waze?waze.up:'-')+' stare='+(waze&&waze.st?waze.st.state+'/'+waze.st.target:'-')+' host='+(waze&&waze.host?waze.host.state+(waze.host.reason?'('+waze.host.reason+')':''):'-')+(wi?' | '+wi.text:'')); } catch(e){}
       L.push.apply(L, SW.lines());
       L.push('widgeturi: '+engine.widgetCount()+' grupuri, stare='+(engine.widgetIdx?engine.widgetIdx+'/'+engine.widgetCount():'fara widget')+', apasari='+(engine.widgetPresses||0)+(engine.curDesign&&engine.widgetCount()?' ['+R.widgetInfo(engine.curDesign).join(' | ')+']':'')+' | BC candidati: '+(engine.bcCandidates||[]).length);
-      L.push(engine.catInfo||'catalog: inca necitit (20s dupa pornire)');
-      (engine.gearCandidates||[]).forEach(function(c){ L.push('  CUTIE? '+c); });
-      (engine.bcCandidates||[]).forEach(function(c){ L.push('  BC? '+c); });
       L.push('GEAR campuri: gb='+gbRaw.gb+' | pt='+gbRaw.pt+' | S/M gasit='+(gbProg?gbProg+' ('+gbProgFrom+')':'nimic'));
-      L.push('SCAN headunit: '+SCAN.state+(SCAN.state!=='oprit'?' | dir='+SCAN.dirs+' fisiere='+SCAN.files+' potriviri='+SCAN.hits.length+(SCAN.err?' | '+SCAN.err:''):' (setarea "Scaneaza headunit" e oprita)'));
-      if(SCAN.state.indexOf('gata')===0){ L.push('  ext: '+Object.keys(SCAN.ext).sort(function(a,b){ return SCAN.ext[b]-SCAN.ext[a]; }).slice(0,12).map(function(k){ return k+'='+SCAN.ext[k]; }).join(' '));
-        SCAN.hits.filter(function(h){ return /\.(ramses|ramres)$/i.test(h.p); }).concat(SCAN.hits.filter(function(h){ return !/\.(ramses|ramres)$/i.test(h.p); })).slice(0,14).forEach(function(h){ L.push('  SC '+h.size+' '+h.p); });
-        SCAN.tops.slice(0,14).forEach(function(t){ L.push('  TOP '+t.slice(0,150)); });
-        SCAN.apps.slice(0,6).forEach(function(t){ L.push('  APPS '+t.slice(0,170)); });
-        L.push('  lista completa: /tmp/bmwcodari_scan.txt'); }
-      if(SCAN.par.length){ var gp=goodPar(); L.push('PARAMETRI utili catalog ('+gp.length+' din '+SCAN.par.length+'; lista completa in fisierul trimis):'); for(var pi=0;pi<gp.length&&pi<40;pi++) L.push('  P '+gp[pi]); }
       try { if(gpu && gpu.stepMax!=null) L.push('INCARCARE GPU: pas maxim='+gpu.stepMax+'ms ('+(gpu.stepWho||'?')+') | total pregatire='+Math.round(gpu.prepMs||0)+'ms'); } catch(e){}
       L.push('CUTIE MDrive.dataDisplayGearbox: program='+(ext.mProg||'nu a venit')+' | brut='+ext.mProgRaw+(ext.mProgAt?' | acum '+Math.round((Date.now()-ext.mProgAt)/1000)+'s':''));
       L=L.concat(X.lines());
-      if(CarProbe) L=L.concat(CarProbe.lines());
       if(rawD) L.push('GEAR brut: stage='+(rawD.stage==null?'-':rawD.stage)+' program='+(rawD.program==null?'-':rawD.program)+' gear='+(rawD.gear==null?'-':rawD.gear)+(rawD.gearGuessed?'(ghicit)':'')+' selBruta='+lastGearSel+' -> mode='+['D','S','N','R','M','P'][sig.treapta_manual]+' nr='+(sig.treapta_cutie||'-'));
       L.push('PUTERE: kW='+fmt(sig.putere,1)+' = '+fmt(sig.putere*1.35962,0)+'CP | cuplu='+fmt(sig.cuplu,0)+'Nm la rpm='+sig.turatie+' | max '+fmt(sig.putere_max*1.35962,0)+'CP / '+fmt(sig.cuplu_max,0)+'Nm (Setari hp/nm)');
       L.push('FUEL: litri_brut='+(ext.fuelL==null?'-':fmt(ext.fuelL,1))+' rezervor='+get('rezervor')+'L -> '+fmt(sig.combustibil)+'%  | HP_max='+get('hp')+' NM_max='+get('nm')+' cuplu_acum='+fmt(sig.cuplu)+'Nm');
@@ -1485,13 +1310,11 @@ function startEngine(ctx){
     try { L.push('HIB semnale: baterie%='+(sig?fmt(sig.procent_baterie,0):'-')+' kW_baterie='+(sig?fmt(sig.kw_baterie,0):'-')+' (0 = nu se citeste inca) | range='+(ext.rangeKm==null?'-':ext.rangeKm)+'km'); } catch(e){}
     L.push('HIB KombiIF.statusRangeTankStatus brut: '+(ext.rawRange||'(nu a venit)'));
     L.push('HIB mod condus: brut='+(ext.fesRaw||'nu a venit')+' idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
-    L.push('HIB candidati din catalog: '+(engine.hibCandidates||[]).length+(engine.catInfo&&!(engine.hibCandidates||[]).length?' ('+engine.catInfo+')':''));
-    (engine.hibCandidates||[]).forEach(function(c){ L.push('HIB? '+c); });
     if(CRASHNOTE){ L.push('!!! '+CRASHNOTE); PREVBB.slice(-6).forEach(function(x){ L.push('!!! inainte de cadere: '+x); }); PREVEV.forEach(function(x){ L.push('!!! eveniment: '+x); }); }
     if(safeLvl()) L.push('!!! MOD SIGUR '+safeLvl()+' activ pe bordul ales');
     if(engine.netInfo) L.push('RETEA: '+engine.netInfo);
     try { var bl=fs.readFileSync('/tmp/bmwcodari_boot.log','utf8').split('\n').filter(function(x){ return /UNCAUGHT|REJECT|FATAL/.test(x); }).slice(-3); bl.forEach(function(x){ L.push('!!! '+x.slice(0,150)); }); } catch(e){}
-    L.push('=== SETARI: '+['fps','netezire','banda_jos','demo','gpu','rezervor','hp','nm','vehicle_traction','shift_start','shift_stop'].map(function(k){ return k+'='+get(k); }).join(' '));
+    L.push('=== SETARI: '+['fps','netezire','rezervor','hp','nm','vehicle_traction','shift_start','shift_stop'].map(function(k){ return k+'='+get(k); }).join(' '));
     try { L.push('proces: uptime='+Math.round(process.uptime())+'s cpu_user='+Math.round(process.cpuUsage().user/1000)+'ms cpu_sys='+Math.round(process.cpuUsage().system/1000)+'ms'); } catch(e){}
     L.push('=== ULTIMELE EVENIMENTE (jurnal intern)');
     var out=L.concat(DIAG_LINES.slice(-45)).concat(engine.crashLines()).join('\n');
@@ -1657,7 +1480,7 @@ function drawTop(c, engine){
     var x=146+i*214, on=cur===t[0];
     if(on) c.roundRect(x,30,200,50,10,RED); else c.strokeRoundRect(x,30,200,50,10,2,RED);
     mid(c,t[1],x+100,63,23,INK);
-    c.target(x,30,200,50, function(){ engine.ui.tab=t[0]; if(t[0]==='logs') engine.logMode='live'; }, 'top:'+t[0], 10);
+    c.target(x,30,200,50, function(){ engine.ui.tab=t[0]; if(t[0]==='logs') engine.logMode='lag'; }, 'top:'+t[0], 10);
   });
   var s=engine.status(), col=LEVEL_COL[s.level], x0=810, w=760;
   c.roundRect(x0,14,w,86,12,PANEL); c.strokeRoundRect(x0,14,w,86,12,s.level==='err'?3:1,s.level==='err'?col:LINE);
@@ -1717,10 +1540,10 @@ function drawLauncher(c, engine){
 var drawHome=require('./ui_home.js')({ Canvas:CanvasMod.Canvas, picture:picture, clip:clipText, levelColors:LEVEL_COL, log:function(t){ DBG(t); } });
 
 /* SETTINGS: setarile aplicatiei, cu - si + */
-var SETNAMES={ demo:'Date demo', fps:'FPS', scan_hu:'Scanare headunit la pornire', banda_jos:'Acopera banda de jos BMW', gpu_text:'Texte pe placa video', gpu:'Ace pe placa video', netezire:'Netezire', rezervor:'Rezervor', hp:'Putere maxima', nm:'Cuplu maxim', unit_temp:'Temperatura', unit_speed:'Viteza', unit_dist:'Distanta', unit_power:'Putere', widget_next:'Urmatorul widget', widget_auto:'Widget automat', waze_fps:'Harta Waze (cadre/s)', fus_orar:'Fus orar', shift_start:'Start shift lights', shift_stop:'Stop shift lights', vehicle_traction:'Tractiune (2WD/4WD)' };
+var SETNAMES={ fps:'FPS bord', speed_rate:'Viteza: actualizari/s', netezire:'Netezire', opening_anim:'Animatie la pornire', rezervor:'Rezervor (litri)', hp:'Putere maxima (CP)', nm:'Cuplu maxim (Nm)', vehicle_traction:'Tractiune (2WD/4WD)', fus_orar:'Fus orar', unit_temp:'Unitate temperatura', unit_speed:'Unitate viteza', unit_dist:'Unitate distanta', unit_power:'Unitate putere', shift_start:'Start shift lights', shift_stop:'Stop shift lights' };
 function drawSettings(c, engine){
   drawTop(c, engine);
-  var st=engine.settingsObj, all=(st&&st.schema)||[], PER=14, list=all.filter(function(s){ return s.key!=='shift_start' && s.key!=='shift_stop'; }), hasShift=list.length<all.length;
+  var st=engine.settingsObj, all=(st&&st.schema)||[], PER=16, list=all.filter(function(s){ return s.key!=='shift_start' && s.key!=='shift_stop'; }), hasShift=list.length<all.length;
   if(hasShift) list.unshift({ key:'__shift', type:'shift' });
   list.unshift({ key:'__refresh', type:'refresh' });
   var npg=Math.max(1,Math.ceil(list.length/PER)), pages=npg+(hasShift?1:0), pg=Math.max(0,Math.min(pages-1, engine.setPage||0));
@@ -1733,30 +1556,26 @@ function drawSettings(c, engine){
   }
   if(hasShift && pg===npg){ drawShiftSliders(c, st); pager(c, engine, pg, pages, 'setPage'); madeBy(c); return; }
   list.slice(pg*PER,pg*PER+PER).forEach(function(s,i){
-    var x=30+(i>=7?780:0), y=116+(i%7)*52, w=760;
-    c.roundRect(x,y,w,46,8,PANEL);
+    var x=30+(i>=8?780:0), y=104+(i%8)*47, w=760;
+    c.roundRect(x,y,w,43,8,PANEL);
     if(s.type==='refresh'){
       var busy=Date.now()-(engine.refreshAt||0)<2500;
-      c.text('Refresh clusters', x+16, y+30, 20, INK, {font:'label',literal:true});
-      if(busy) c.roundRect(x+w-334,y+4,328,38,8,RED); else c.strokeRoundRect(x+w-334,y+4,328,38,8,2,RED);
-      mid(c,busy?'REFRESHING...':'REFRESH',x+w-170,y+30,20,INK);
-      c.target(x,y,w,46, function(){ engine.refreshAll(); }, 'set:refresh', 8); return;
+      c.text('Refresh clusters', x+16, y+28, 20, INK, {font:'label',literal:true});
+      if(busy) c.roundRect(x+w-334,y+3,328,37,8,RED); else c.strokeRoundRect(x+w-334,y+3,328,37,8,2,RED);
+      mid(c,busy?'REFRESHING...':'REFRESH',x+w-170,y+28,20,INK);
+      c.target(x,y,w,43, function(){ engine.refreshAll(); }, 'set:refresh', 8); return;
     }
     if(s.type==='shift'){
-      c.text('Shift lights', x+16, y+30, 20, INK, {font:'label',literal:true});
-      c.text(st.get('shift_start')+' - '+st.get('shift_stop')+' rpm', x+w-600, y+30, 20, [110,190,255,255], {font:'label',literal:true});
-      c.strokeRoundRect(x+w-334,y+4,328,38,8,2,RED); mid(c,'REGLEAZA',x+w-170,y+30,20,INK);
-      c.target(x,y,w,46, function(){ engine.setPage=npg; }, 'set:shift', 8); return;
+      c.text('Shift lights', x+16, y+28, 20, INK, {font:'label',literal:true});
+      c.text(st.get('shift_start')+' - '+st.get('shift_stop')+' rpm', x+w-600, y+28, 20, [110,190,255,255], {font:'label',literal:true});
+      c.strokeRoundRect(x+w-334,y+3,328,37,8,2,RED); mid(c,'REGLEAZA',x+w-170,y+28,20,INK);
+      c.target(x,y,w,43, function(){ engine.setPage=npg; }, 'set:shift', 8); return;
     }
-    c.text(SETNAMES[s.key]||clipText(c,s.label,20,380), x+16, y+30, 20, INK, {font:'label',literal:true});
-    if(s.key==='widget_next'){
-      c.strokeRoundRect(x+w-334,y+4,328,38,8,2,RED); mid(c,'SCHIMBA',x+w-170,y+30,20,INK);
-      c.target(x+w-334,y,328,46, function(){ engine.nextWidget('ecran setari'); }, 'set:'+s.key, 8); return;
-    }
-    function b(bx,label,dir){ c.strokeRoundRect(bx,y+4,56,38,8,1,RED); mid(c,label,bx+28,y+31,24,INK); c.target(bx,y,56,46, function(){ step(s,dir); }, 'set'+(dir<0?'-':'+')+':'+s.key, 8); }
+    c.text(SETNAMES[s.key]||clipText(c,s.label,20,380), x+16, y+28, 20, INK, {font:'label',literal:true});
+    function b(bx,label,dir){ c.strokeRoundRect(bx,y+3,56,37,8,1,RED); mid(c,label,bx+28,y+29,24,INK); c.target(bx,y,56,43, function(){ step(s,dir); }, 'set'+(dir<0?'-':'+')+':'+s.key, 8); }
     b(x+w-334,'-',-1); b(x+w-62,'+',1);
     var val=String(st.display(s.key)).split(' (')[0];
-    mid(c, clipText(c,val,20,200,'bold'), x+w-170, y+30, 20, [110,190,255,255]);
+    mid(c, clipText(c,val,20,200,'bold'), x+w-170, y+28, 20, [110,190,255,255]);
   });
   pager(c, engine, pg, pages, 'setPage');
   madeBy(c);
@@ -1796,9 +1615,6 @@ function drawLogs(c, engine){
   c.clear(BG);
   c.fillRect(0,0,1600,56,[26,26,26,255]); c.fillRect(0,56,1600,3,RED);
   c.text('Logs / Dev', 30, 40, 30, INK, {font:'bold',literal:true});
-  c.roundRect(1230, 8, 180, 42, 10, PANEL); c.strokeRoundRect(1230,8,180,42,10,1,RED);
-  c.text('Headunit', 1268, 39, 22, INK, {font:'bold',literal:true});
-  c.target(1230,8,180,42, function(){ engine.ui.tab='hu'; }, 'open:hu', 10);
   // buton Inapoi
   c.roundRect(1430, 8, 140, 42, 10, PANEL); c.strokeRoundRect(1430,8,140,42,10,1,LINE);
   c.text('< Inapoi', 1448, 39, 22, INK, {font:'bold',literal:true});
@@ -1811,78 +1627,31 @@ function drawLogs(c, engine){
     if(cb) c.target(x,by,w,bh, cb, key, 10);
     x+=w+gap;
   }
-  var isData=mode==='data'||mode==='report';
-  btn('DRUM', 150, mode==='drum', 'logs:drum', function(){ engine.logMode='drum'; engine.logPage=0; });
-  btn('LIVE', 150, mode==='live', 'logs:live', function(){ engine.logMode='live'; engine.liveFrozen=false; });
   btn('LAG', 150, mode==='lag', 'logs:lag', function(){ engine.logMode='lag'; engine.logPage=0; });
   btn('CRASH', 150, mode==='crash', 'logs:crash', function(){ engine.logMode='crash'; engine.logPage=0; });
-  btn('CITIRE DATE', 230, isData, 'logs:data', function(){ engine.logMode='data'; engine.logPage=0; });
-  if(isData){
-    var on=engine.recording&&engine.recording();
-    btn(on?'STOP CITIRE':'START CITIRE', 260, !!on, 'logs:rec', function(){ if(engine.recording()) engine.recStop(); else engine.recStart(); engine.logMode='data'; engine.logPage=0; });
-    btn('RAPORT', 160, mode==='report', 'logs:show', function(){ engine.logMode='report'; engine.logPage=0; engine.showLogs(); });
-  }
+  btn('CITIRE DATE', 230, mode==='data', 'logs:data', function(){ engine.logMode='data'; engine.logPage=0; });
   // paginare: 15 randuri pe pagina, text mare ca sa se citeasca din poza
   var PER=15, lines=[], src=[];
-  if(mode==='drum'){
-    src=engine.trip ? engine.trip.lines().map(function(x){ return x.slice(0,118); }) : ['raportul de drum nu e disponibil'];
-    btn('DRUM NOU', 220, false, 'logs:dnew', function(){ if(engine.trip) engine.trip.reset(); engine.logPage=0; });
-  } else if(mode==='lag') src=engine.lagLines();
+  if(mode==='crash') src=engine.crashLines();
   else if(mode==='data') src=engine.dataLines();
-  else if(mode==='live'){
-    if(!engine.liveFrozen || !engine.liveCache) engine.liveCache=engine.liveLines();
-    src=engine.liveCache;
-    btn(engine.liveFrozen?'PORNESTE':'INGHEATA', 250, !!engine.liveFrozen, 'logs:freeze', function(){ engine.liveFrozen=!engine.liveFrozen; });
-  } else if(mode==='crash') src=engine.crashLines();
-  else if(engine.logReport) src=String(engine.logReport).split('\n');
+  else src=engine.lagLines();
   src.forEach(function(s){ while(s.length>118){ lines.push(s.slice(0,118)); s='   '+s.slice(118); } lines.push(s); });
-  var pages=Math.max(1,Math.ceil(lines.length/PER)), pg=mode==='live'?0:Math.max(0,Math.min(pages-1, engine.logPage||0));
-  if(mode!=='live') engine.logPage=pg;
-  if(mode!=='live' && pages>1){
+  var pages=Math.max(1,Math.ceil(lines.length/PER)), pg=Math.max(0,Math.min(pages-1, engine.logPage||0));
+  engine.logPage=pg;
+  if(pages>1){
     x=1330;   // sagetile au mereu loc fix pe ecran (inainte ieseau in afara si nu se ajungea la ele)
     btn('<', 80, false, 'logs:prev', pg>0?function(){ engine.logPage=pg-1; }:null);
     btn('>', 80, false, 'logs:next', pg<pages-1?function(){ engine.logPage=pg+1; }:null);
     c.text((pg+1)+'/'+pages, x+4, by+32, 22, MUT, {font:'bold',literal:true});
   }
   var ry=by+bh+22;
-  var hint=mode==='drum'?'Conduci 10-15 minute, apoi faci poza la fiecare pagina (sageti). Raportul ramane salvat.':mode==='live'?'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.':mode==='lag'?'Dupa un lag, fa o poza aici.':mode==='crash'?'Dupa o cadere, fa o poza aici.':mode==='data'?(engine.recording()?'Citesc... apasa functia in masina, apoi STOP CITIRE.':'START CITIRE, apasa functia in masina, STOP CITIRE, apoi fa poza si spune-mi ce ai apasat.'):'Fotografiaza paginile.';
+  var hint=mode==='data'?'Check Control, km totali si km de la consum. Se actualizeaza singur.':mode==='drum'?'Conduci 10-15 minute, apoi faci poza la fiecare pagina (sageti). Raportul ramane salvat.':mode==='live'?'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.':mode==='lag'?'Dupa un lag, fa o poza aici.':mode==='crash'?'Dupa o cadere, fa o poza aici.':mode==='data'?(engine.recording()?'Citesc... apasa functia in masina, apoi STOP CITIRE.':'START CITIRE, apasa functia in masina, STOP CITIRE, apoi fa poza si spune-mi ce ai apasat.'):'Fotografiaza paginile.';
   c.text(st.status||hint, bx, ry, 18, MUT, {font:'label',literal:true});
   var yy=ry+10, lh=23, top=yy;
   c.fillRect(20, top, 1560, PER*lh+10, [12,12,14,255]); c.strokeRoundRect(20,top,1560,PER*lh+10,2,1,LINE);
   for(var i=0;i<PER;i++){ var ln=lines[pg*PER+i]; if(ln==null) break;
     var hdr=/^(===|>>> )/.test(ln), hib=/^(=== HIBRID|HIB )/.test(ln), bad=/^(VERDICT|!!!|CADERE|jurnal:)/.test(ln);
     c.text(ln, 32, top+19+i*lh, 20, bad?RED:(hib?[110,190,255,255]:(hdr?[255,200,90,255]:INK)), {font:'label',literal:true}); }
-}
-
-/* ecranul HEADUNIT: doar ce am citit din masina, pe sectiuni */
-function drawHeadunit(c, engine){
-  c.clear(BG);
-  c.fillRect(0,0,1600,56,[26,26,26,255]); c.fillRect(0,56,1600,3,RED);
-  c.text('Headunit', 30, 40, 30, INK, {font:'bold',literal:true});
-  function btn(x,y,w,h,label,on,key,cb){
-    c.roundRect(x,y,w,h,10, on?RED:PANEL_ACT); if(!on) c.strokeRoundRect(x,y,w,h,10,2,cb?RED:LINE);
-    c.text(label, x+w/2-tw(c,label,22)/2, y+h/2+8, 22, cb||on?INK:MUT, {font:'bold',literal:true});
-    if(cb) c.target(x,y,w,h, cb, key, 10);
-  }
-  var state=engine.huState(), run=state.indexOf('ruleaza')===0;
-  btn(200,8,260,42, run?'SCANEAZA...':'SCANEAZA', true, 'hu:scan', run?null:function(){ engine.startScan(); });
-  btn(1430,8,140,42,'< Inapoi',false,'hu:back', function(){ engine.ui.tab='logs'; });
-  var sec=engine.huSec||'rez';
-  [['rez','REZUMAT'],['gfx','GRAFICA'],['apps','APLICATII'],['par','PARAMETRI'],['sig','SEMNALE']].forEach(function(s,i){
-    btn(30+i*232,68,222,46, s[1], sec===s[0], 'hu:'+s[0], function(){ engine.huSec=s[0]; engine.huPage=0; }); });
-  var PER=14, lines=engine.huLines(sec), pages=Math.max(1,Math.ceil(lines.length/PER)), pg=Math.max(0,Math.min(pages-1, engine.huPage||0));
-  engine.huPage=pg;
-  btn(1200,68,130,46,'< PREC',false,'hu:prev', pg>0?function(){ engine.huPage=pg-1; }:null);
-  btn(1340,68,130,46,'URM >',false,'hu:next', pg<pages-1?function(){ engine.huPage=pg+1; }:null);
-  c.text((pg+1)+'/'+pages, 1490, 99, 22, MUT, {font:'bold',literal:true});
-  c.text('stare: '+state, 30, 137, 19, MUT, {font:'label',literal:true});
-  var top=148, lh=25;
-  c.fillRect(20, top, 1560, PER*lh+12, [12,12,14,255]); c.strokeRoundRect(20,top,1560,PER*lh+12,2,1,LINE);
-  for(var i=0;i<PER;i++){ var ln=lines[pg*PER+i]; if(ln==null) break; var y=top+22+i*lh;
-    if(typeof ln!=='string'){ c.text(ln[0], 44, y, 20, INK, {font:'label',literal:true}); c.text(ln[1], 800, y, 20, sec==='par'?INK:[110,190,255,255], {font:'label',literal:true}); continue; }
-    var hdr=ln.indexOf('===')===0, bad=ln.indexOf('!!!')===0;
-    if(hdr) c.fillRect(22, y-19, 1556, lh, [40,40,46,255]);
-    c.text(hdr?ln.slice(4):ln, hdr?32:44, y, 20, bad?RED:(hdr?[255,200,90,255]:INK), {font:hdr?'bold':'label',literal:true}); }
 }
 
 DBG('inainte de mgu.run');
@@ -1902,12 +1671,12 @@ mgu.run({
         if(engine.ui.tab==='boards' && !busy && engine.thumbStep) engine.thumbStep();   // o bucata de miniatura, nu in timp ce pregatim ceasul
         var now=Date.now(), L=engine.logState||{};
         var key=[engine.ui.tab, engine.selectedId, engine.thumbsVer, engine.boardsVer||0, L.at, L.status, L.sending, (engine.logReport||'').length, engine.logPage||0, engine.logMode, engine.liveFrozen, engine.crashVer||0, engine.huSec, engine.huPage||0, engine.ui.tab==='hu'?engine.huState():0, engine.huSavedAt||0, engine.boardPage||0, engine.motor||'', engine.setPage||0, engine.setupRev||0, engine.setupDone?1:0, Date.now()-(engine.refreshAt||0)<2500?1:0, engine.lagVer||0, engine.ui.tab==='boards'?engine.loadCarPhoto():0, engine.recVer||0, JSON.stringify(engine.status()), engine.settingsObj?JSON.stringify(engine.settingsObj.values):0,
-          (engine.ui.tab==='logs' && ((engine.logMode==='live' && !engine.liveFrozen) || engine.logMode==='lag' || engine.logMode==='drum' || (engine.logMode==='data' && engine.recording()))) ? (now/1000)|0 : 0].join('|');   // LIVE: o data pe secunda
+          (engine.ui.tab==='logs' && (engine.logMode==='lag' || engine.logMode==='data')) ? (now/1000)|0 : 0].join('|');   // LIVE: o data pe secunda
         var reopened=now-tickAt>1000; tickAt=now;
         if(key===drawnKey && !reopened && now-drawnAt<(engine.ui.tab==='boards'?15000:3000)) return;   // ecranul cu fundal foto costa mai mult de desenat
         drawnKey=key; drawnAt=now;
         var c=ctx.canvas(1600,520);
-        try { var tab=engine.ui.tab; if(tab==='logs') drawLogs(c, engine); else if(tab==='hu') drawHeadunit(c, engine); else if(tab==='set') drawSettings(c, engine); else if(tab==='err') drawError(c, engine); else drawLauncher(c, engine); } catch(e){ DBG('ecran: '+(e&&e.message||e)); log.warn('ecran: '+(e&&e.stack||e)); drawCrash(c, e); }
+        try { var tab=engine.ui.tab; if(tab==='logs') drawLogs(c, engine); else if(tab==='set') drawSettings(c, engine); else if(tab==='err') drawError(c, engine); else drawLauncher(c, engine); } catch(e){ DBG('ecran: '+(e&&e.message||e)); log.warn('ecran: '+(e&&e.stack||e)); drawCrash(c, e); }
         ctx.ui.image('MAIN_GFX', c); });
       DBG('launcher pornit');
     } catch(e){ log.warn('launcher: '+(e&&e.message||e)); DBG('launcher EROARE: '+(e&&e.message||e)); }
