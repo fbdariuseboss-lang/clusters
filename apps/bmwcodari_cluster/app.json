@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Borduri custom randate 1:1 din bmwcodari.ro Cluster Configurator. OFF = fabrica pana selectezi un bord.",
-  "version": "0.5.45",
+  "version": "0.5.46",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
@@ -43,6 +43,8 @@
   "settings": [
     { "key": "demo", "label": "Date demo (cand masina nu trimite inca)", "type": "choice", "default": "auto",
       "options": [ [ "auto", "Auto" ], [ "on", "Pornit" ], [ "off", "Oprit" ] ] },
+    { "key": "speed_rate", "label": "Speed updaterate (cat de des se schimba DOAR textul de viteza)", "type": "choice", "default": "2",
+      "options": [ [ "2", "Stock (2 ori pe secunda)" ], [ "5", "Fast (5 ori pe secunda)" ], [ "10", "Instant (10 ori pe secunda)" ] ] },
     { "key": "fps", "label": "FPS (cat de des se actualizeaza bordul)", "type": "choice", "default": "15",
       "options": [ [ "5", "5 FPS" ], [ "10", "10 FPS" ], [ "15", "15 FPS" ], [ "20", "20 FPS" ], [ "25", "25 FPS" ] ] },
     { "key": "scan_hu", "label": "Scaneaza headunit (doar citire): cauta resursele de desen ale masinii. Porneste imediat; rezultatul apare in ecranul Headunit", "type": "choice", "default": "off", "options": [["off", "Oprit"], ["on", "Pornit"]] },

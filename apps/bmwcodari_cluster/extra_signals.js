@@ -23,7 +23,7 @@ module.exports=function(deps){
   var bc={ last:null, seen:[], presses:0, at:0 };
   var sp={ pKw:null, tNm:null, pPct:null, tPct:null, raw:'nu a venit', rawS:'nu a venit' };
   var acc={ lim:0, state:0, mod:0, wheel:0, hadWheel:false, set:NaN, bars:NaN, raw:'nu a venit' };
-  var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit' };
+  var cons={ cur:NaN, avg:NaN, elCur:NaN, elAvg:NaN, speed:NaN, unit:'', tip:null, raw:'nu a venit', fields:'', all:[] };
   var gb={ basic:null, basicFirst:null, basicOk:false, uds:null, udsAt:0, fails:[0,0], busy:false, since:0, why:'-' };
   var er={ km:NaN, raw:'nu a venit' };
 
@@ -146,6 +146,9 @@ module.exports=function(deps){
     cons.elCur=val(e.consumptionElectricCurrentDigit);
     cons.elAvg=val(e.consumptionElectricAverageDigit!==undefined ? e.consumptionElectricAverageDigit : e.consumptionElectricAverage);
     cons.speed=val(e.speedAverage);
+    /* TOATE campurile intrarii active (pagina Date calatorie: durata, distanta etc.) - le notam brut ca sa le mapam dupa o cursa */
+    try { cons.fields=Object.keys(e).map(function(k){ var x=e[k]; return k+'='+(typeof x==='object'?JSON.stringify(x):x); }).join(' '); } catch(er){}
+    try { cons.all=list.map(function(x){ return 'reset='+x.resetOption+' '+Object.keys(x).filter(function(k){ return /dist|time|zeit|dauer|duration|strecke|km|speed|travel|elapsed|trip/i.test(k); }).map(function(k){ return k+'='+x[k]; }).join(' '); }); } catch(er){}
   }
 
   /* ---- ulei cutie: intai din semnale (raw - 48); daca nu se schimba niciodata, prin diagnoza 0x22 ---- */
@@ -280,10 +283,18 @@ module.exports=function(deps){
   X.key=function(s){ return [s.acc, s.volan, s.volan_blink, s.limitator, s.acc_mod, s.acc_viteza, s.acc_distanta, Math.round(s.temp_cutie), s.km_electric, s.consum_el, s.consum_el_med, s.viteza_med, s.u_consum_txt, s.melodie, s.artist, s.album, s.cover_src, s.media_trecut, s.media_total, s.limita_viteza, s.depasire_limita, s.puls, s.viteza_lipsa].join('/'); };
 
   function f(x){ return isFinite(x) ? String(Math.round(x*10)/10) : '-'; }
+  /* DATE CALATORIE (durata, distanta...): campurile brute ale intrarii active din calculatorul de bord + cele cu dist/time/speed din toate intrarile */
+  function tripLines(){
+    var o=[], s=cons.fields||'', i;
+    for(i=0;i<s.length && i<420;i+=105) o.push((i?'NOU DRUM ...  ':'NOU DRUM campuri activ: ')+s.slice(i,i+105));
+    if(!s) o.push('NOU DRUM campuri activ: (nu a venit bcData)');
+    (cons.all||[]).forEach(function(x){ o.push(('NOU DRUM '+x).slice(0,118)); });
+    return o;
+  }
   X.lines=function(){
     X.all();
     var s=X.sport();
-    return limiterLines().concat(limitLines(), [
+    return limiterLines().concat(limitLines(), tripLines(), [
       'NOU BC: apasari='+bc.presses+' | valori vazute='+(bc.seen.join(' ')||'nu a venit'),
       'NOU FRANA acum: '+hb.raw,
       'NOU FRANA schimbari: '+(hb.seen.map(function(x){ return x.t+' '+x.v; }).join(' | ')||'niciuna'),

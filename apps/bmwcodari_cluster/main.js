@@ -483,6 +483,10 @@ function startEngine(ctx){
   /* dupa schimbarea widgetului: cadrul nou a plecat cu `ms` de transfer in fata -> atunci apar textele si notificarea */
   function widgetShown(ms){ if(engine.trip && engine.widgetPending) engine.trip.widget(widgetName()||('widget '+(engine.widgetIdx||0)), Date.now()-engine.widgetPending+ms); engine.widgetPending=0; engine.notifFrom=Date.now()+ms; engine.notifUntil=engine.widgetIdx ? engine.notifFrom+2200 : 0; }
   function widgetHold(){ if(engine.widgetPending && !SW.busy() && Date.now()-engine.widgetPending>2500) widgetShown(0); return engine.widgetPending || Date.now()<(engine.notifFrom||0) ? 1 : 0; }
+  /* RITM DE ACTUALIZARE A TEXTULUI DE VITEZA (setarea speed_rate): Stock 2/s, Fast 5/s, Instant 10/s. Doar textul %speed%; acul, barele si conditiile raman pe viteza reala. */
+  var SPD={ v:0, t:0 };
+  function speedRateMs(){ var r=2; try { r=parseInt(ctx.settings.get('speed_rate'),10); } catch(e){} return r>=10 ? 100 : r>=5 ? 200 : 500; }
+  function speedTxt(v){ var now=Date.now(); if(!SPD.t || now-SPD.t>=speedRateMs()){ SPD.v=v; SPD.t=now; } return SPD.v; }
   function buildSig(d){
     // ceasul BMW merge pe UTC -> aplicam offset-ul ales in Setari (Date.now() e mereu epoch UTC)
     var now=new Date(Date.now() + tzOffsetH()*3600000);
@@ -509,7 +513,7 @@ function startEngine(ctx){
     // %gear_number%: treapta efectiva 1..8 DOAR cand mergi inainte; gol (0) in P / R / N
     var cutie = (stg==='P'||stg==='R'||stg==='N') ? 0 : ((gn>=1&&gn<=8)? gn : 0);
     return X.fill(tyreSig({
-      viteza: d.speed||0, viteza_lipsa: !d.demo && typeof d.speed!=='number', turatie: rpm,
+      viteza: d.speed||0, viteza_txt: speedTxt(d.speed||0), viteza_lipsa: !d.demo && typeof d.speed!=='number', turatie: rpm,
       temp_apa: (d.coolant==null? (d.demo?90:0) : d.coolant),
       temp_ext: (ext.ambient!=null? ext.ambient : (d.demo?12:0)),
       widget: widgetState(), widget_notif: (Date.now()>=(engine.notifFrom||0) && Date.now()<(engine.notifUntil||0)) ? 1 : 0, widget_hold: widgetHold(), widget_name: widgetName(), combustibil: fuelPct, treapta: gn, treapta_manual: prog, treapta_cutie: cutie,
@@ -623,7 +627,7 @@ function startEngine(ctx){
   engine.stats=ST;
   function sigKey(s){
     return engine.curDesign.id+'|'+[
-      s.viteza|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
+      s.viteza|0, s.viteza_txt|0, s.turatie|0, Math.round(s.temp_apa), Math.round(s.temp_ext),
       s.combustibil|0, s.treapta, s.treapta_manual, s.treapta_cutie, Math.round(s.putere), Math.round(s.cuplu),
       R.shiftKey(engine.curDesign, s), X.key(s), s.widget|0, s.widget_notif|0, s.widget_name||'', s.km|0, s.procent_baterie|0, Math.round(s.kw_baterie), Math.round(s.consum*10),
       Math.round(s.consum_med*10), s.consum_tip_lipsa?-1:s.consum_tip, s.mod_condus, s._mapLive?1:0,
@@ -951,6 +955,7 @@ function startEngine(ctx){
     if(k==='widget_auto') applyWidgetAuto();
     if(k==='waze_fps'){ wazeHeld=0; try { rehostMap(); } catch(e){} }
     if(k==='fps') applyFps();
+    if(k==='speed_rate'){ SPD.t=0; engine.resetFrame(); }
     if(k==='banda_jos'){ stripTopCur = keepStripOn() ? STRIP_TOP : null; engine.resetFrame(); }
     if(k==='netezire'){ curQuant = quantOn() ? QUANT_FLUID : null; engine.resetFrame(); }
     if(k==='gpu'){ gpuOff=''; engine.resetFrame(); }

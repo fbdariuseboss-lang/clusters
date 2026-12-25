@@ -64,7 +64,7 @@ module.exports = function (CanvasMod) {
     var u=sig.units||{speed:'kmh',temp:'c',power:'hp',dist:'km'};
     t=CANON[t]||t;
     switch(t){
-      case '%viteza%': if(sig.viteza_lipsa) return '--'; return String(Math.round(cSpeed(sig.viteza||0,u.speed)));
+      case '%viteza%': if(sig.viteza_lipsa) return '--'; return String(Math.round(cSpeed((sig.viteza_txt!=null?sig.viteza_txt:sig.viteza)||0,u.speed)));   // viteza_txt = valoarea cu ritm ales in Setari (doar textul)
       case '%turatie%': return String(Math.round(sig.turatie||0));
       case '%temp_apa%': return String(Math.round(cTemp(sig.temp_apa||0,u.temp)));
       case '%temp_ext%': return String(Math.round(cTemp(sig.temp_ext||0,u.temp)));
