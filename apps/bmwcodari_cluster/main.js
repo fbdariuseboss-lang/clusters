@@ -471,7 +471,7 @@ function startEngine(ctx){
       if(ext.mProg!==p){ diagAdd('cutie program: '+(ext.mProg||'-')+' -> '+p+' (raw '+JSON.stringify(raw)+')'); ext.mProg=p; }
     } },
     /* MOTORIZAREA masinii (VehicleTypes.TypeEngine) - pentru "RECOMANDAT!" pe bordurile facute pentru ea */
-    'de.bmw.infotainment.vehicle.Vehicle2': { 'statusVehiclePartType': function(v){ if(v) motorFeed(v.typeEngine); }, 'statusNumberCheckControlMessageDisplay': ccFeed, '$pollMs':10000 },
+    'de.bmw.infotainment.vehicle.Vehicle2': { 'statusVehiclePartType': function(v){ if(v) motorFeed(v.typeEngine); }, 'statusDisplayedCCMessage': ccFeed, '$pollMs':2000 },
     'de.bmw.infotainment.vehicle.Vehicle': { 'statusNewCurrentUnitsStatusExt': function(v){ parseUnits(v); }, '$pollMs':10000 }
   };
 
@@ -620,11 +620,16 @@ function startEngine(ctx){
     if(gpu && gpu.live && CC.gpu!==gpu){ gpu.ccHole(CC.rects); CC.gpu=gpu; }
   }
   function ccLog(m){ CC.log.push(new Date().toISOString().slice(11,19)+' '+m); if(CC.log.length>60) CC.log.splice(0,CC.log.length-60); }
+  /* id-ul mesajului: numarul statusNumberCheckControlMessageDisplay din structura statusDisplayedCCMessage (0 = nimic; 65534/65535 = fara valoare) */
+  function ccNum(v){ if(v==null) return NaN; if(typeof v!=='object') return Number(v);
+    if(typeof v.statusNumberCheckControlMessageDisplay==='number') return v.statusNumberCheckControlMessageDisplay;
+    var ks=Object.keys(v); for(var i=0;i<ks.length;i++){ var x=v[ks[i]]; if(typeof x==='number') return x; if(x && typeof x==='object' && !Array.isArray(x)){ var r=ccNum(x); if(!isNaN(r)) return r; } }
+    return NaN; }
   function ccFeed(v){
     CC.n++; CC.at=Date.now();
     var raw=''; try { raw=JSON.stringify(v); } catch(e){ raw=String(v); }
     if(raw!==CC.raw){ CC.raw=raw; var rm='CC? brut='+String(raw).slice(0,100); diagAdd(rm); ccLog(rm); }   // valoarea bruta primita (diagnostic: ce trimite masina)
-    var n=(v && typeof v==='object') ? v[Object.keys(v)[0]] : v; n=Number(n);
+    var n=ccNum(v);
     var on=n>0 && n<65534;
     if(CC.t){ clearTimeout(CC.t); CC.t=null; }
     function set(x){ if(CC.on===x) return; CC.on=x; var cm='check control: '+(x?'mesaj '+n:'inchis'); diagAdd(cm); ccLog(cm); renderNow(); }
