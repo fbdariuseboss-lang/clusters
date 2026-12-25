@@ -606,7 +606,7 @@ function startEngine(ctx){
   /* NOTIFICARE CHECK CONTROL (Vehicle2 statusNumberCheckControlMessageDisplay > 0): decupajele bifate "doar la
      notificare" (cutout.ccOnly) devin transparente cat timp e mesajul, apoi bordul revine. Fara recompunere: se
      recompun si se trimit doar pixelii zonei (plus doi uniformi pe straturile GPU). */
-  var CC={ on:false, raw:null, t:null, shown:'', d:null, rects:null, gpu:null };
+  var CC={ on:false, n:0, at:0, log:[], raw:null, t:null, shown:'', d:null, rects:null, gpu:null };
   function ccHoles(){ var d=engine.curDesign, c=d&&d.cutouts; return c ? c.filter(function(r){ return r&&r.ccOnly; }) : []; }
   function ccApply(){
     var d=engine.curDesign, holes=CC.on ? ccHoles() : [], want=holes.length ? d.id : '';
@@ -619,13 +619,15 @@ function startEngine(ctx){
     }
     if(gpu && gpu.live && CC.gpu!==gpu){ gpu.ccHole(CC.rects); CC.gpu=gpu; }
   }
+  function ccLog(m){ CC.log.push(new Date().toISOString().slice(11,19)+' '+m); if(CC.log.length>60) CC.log.splice(0,CC.log.length-60); }
   function ccFeed(v){
+    CC.n++; CC.at=Date.now();
     var raw=''; try { raw=JSON.stringify(v); } catch(e){ raw=String(v); }
-    if(raw!==CC.raw){ CC.raw=raw; diagAdd('CC? brut='+String(raw).slice(0,120)); }   // valoarea bruta primita (diagnostic: ce trimite masina)
+    if(raw!==CC.raw){ CC.raw=raw; var rm='CC? brut='+String(raw).slice(0,100); diagAdd(rm); ccLog(rm); }   // valoarea bruta primita (diagnostic: ce trimite masina)
     var n=(v && typeof v==='object') ? v[Object.keys(v)[0]] : v; n=Number(n);
     var on=n>0 && n<65534;
     if(CC.t){ clearTimeout(CC.t); CC.t=null; }
-    function set(x){ if(CC.on===x) return; CC.on=x; diagAdd('check control: '+(x?'mesaj '+n:'inchis')); renderNow(); }
+    function set(x){ if(CC.on===x) return; CC.on=x; var cm='check control: '+(x?'mesaj '+n:'inchis'); diagAdd(cm); ccLog(cm); renderNow(); }
     if(on) set(true); else CC.t=setTimeout(function(){ CC.t=null; set(false); }, 300);   // intre doua mesaje nu clipim
   }
   function newIncr(){ var s={ asyncDecode:true }; if(curQuant){ s.quant=curQuant; s.staticCache=true; s.freeStatic=true; } return s; }   // freeStatic: elibereaza fundalurile mari din memorie dupa ce sunt coapte (anti-OOM)
@@ -1039,15 +1041,11 @@ function startEngine(ctx){
   var probed=false;
   function probeCar(){ if(probed || !CarProbe) return; probed=true; try { CarProbe.run({ renderer: cr && cr.backend ? { backend:cr.backend, targets:cr.targets } : null, carPhoto: CARPHOTO_F }); } catch(e){ DBG('car_probe: '+(e&&e.message||e)); } }
   engine.dataLines=function(){
-    var L=engine.recLines();
-    if(REC.on) return L;
-    probeCar();
-    L.push('=== DATE MASINA (START CITIRE = inregistrezi un buton)');
-    L.push(engine.motorText()); L.push(engine.batteryText());
-    L.push('HIB mod condus: brut='+(ext.fesRaw||'nu a venit')+' idx='+driveIdxNow()+' driveFes='+ext.driveFes+' driveM='+ext.driveM);
-    // liniile confirmate pe masina (roti, cuplu, combustibil, BC, putere, consum, media) nu mai apar aici; citirea lor ramane
-    X.lines().forEach(function(x){ if(!/^NOU (BC|PUTERE|CONSUM|MEDIA)\b/.test(x)) L.push(x); });
-    if(CarProbe) CarProbe.lines().forEach(function(x){ L.push(x); });
+    var d=engine.curDesign, L=['=== CHECK CONTROL (notificari)'];
+    L.push('stare: '+(CC.on?'MESAJ ACTIV':'fara mesaj')+' | citiri primite: '+CC.n+(CC.at?' (ultima acum '+Math.round((Date.now()-CC.at)/1000)+'s)':' (niciuna: semnalul nu a venit)')+' | brut: '+(CC.raw==null?'-':String(CC.raw).slice(0,60)));
+    L.push('bord: '+(d?(d.name||d.id):'OFF')+' | decupaje "doar la notificare": '+ccHoles().length+' | decupaj aplicat acum: '+(CC.shown?'da':'nu'));
+    if(!CC.log.length) L.push('niciun eveniment inca (apare cand vine un mesaj Check Control)');
+    CC.log.forEach(function(x){ L.push(x); });
     return L;
   };
   engine.crashLines=function(){ return CRASHPAGE ? ['=== ULTIMA OPRIRE CU BORD ACTIV (vazuta la '+CRASHPAGE.at.slice(11)+')'].concat(CRASHPAGE.lines) : ['=== Nu am inregistrat nicio cadere pana acum.']; };
