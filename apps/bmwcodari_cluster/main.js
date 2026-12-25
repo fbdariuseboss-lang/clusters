@@ -591,7 +591,7 @@ function startEngine(ctx){
   /* NOTIFICARE CHECK CONTROL (Vehicle2 statusNumberCheckControlMessageDisplay > 0): decupajele bifate "doar la
      notificare" (cutout.ccOnly) devin transparente cat timp e mesajul, apoi bordul revine. Fara recompunere: se
      recompun si se trimit doar pixelii zonei (plus doi uniformi pe straturile GPU). */
-  var CC={ on:false, t:null, shown:'', d:null, rects:null, gpu:null };
+  var CC={ on:false, raw:null, t:null, shown:'', d:null, rects:null, gpu:null };
   function ccHoles(){ var d=engine.curDesign, c=d&&d.cutouts; return c ? c.filter(function(r){ return r&&r.ccOnly; }) : []; }
   function ccApply(){
     var d=engine.curDesign, holes=CC.on ? ccHoles() : [], want=holes.length ? d.id : '';
@@ -605,6 +605,8 @@ function startEngine(ctx){
     if(gpu && gpu.live && CC.gpu!==gpu){ gpu.ccHole(CC.rects); CC.gpu=gpu; }
   }
   function ccFeed(v){
+    var raw=''; try { raw=JSON.stringify(v); } catch(e){ raw=String(v); }
+    if(raw!==CC.raw){ CC.raw=raw; diagAdd('CC? brut='+String(raw).slice(0,120)); }   // valoarea bruta primita (diagnostic: ce trimite masina)
     var n=(v && typeof v==='object') ? v[Object.keys(v)[0]] : v; n=Number(n);
     var on=n>0 && n<65534;
     if(CC.t){ clearTimeout(CC.t); CC.t=null; }
