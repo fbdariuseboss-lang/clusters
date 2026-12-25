@@ -526,7 +526,7 @@ function startEngine(ctx){
     }));
   }
 
-  var car=null, cr=null, waze=null, layer=0, mapHosted=false, renderTimer=null, curFps=0;
+  var car=null, cr=null, waze=null, layer=0, mapHosted=false, lastHostKey='', renderTimer=null, curFps=0;
   /* schimbarea de widget: vechiul ramane pe ecran pana ajunge cel nou (widget_swap.js) */
   var SW=require('./widget_swap.js')({ log:function(t){ DBG(t); },
     freeze:function(on){ if(gpu) gpu.frozen=on; },
@@ -1223,10 +1223,13 @@ function startEngine(ctx){
     wazeHold(!!mr);
     if(cr.ready && cr.hostLayers){
       try {
-        if(mr){ if(force && mapHosted && cr.unhost) { try { cr.unhost('map'); } catch(e){} } cr.host('panel', { target:'map', x:mr.x, y:mr.y, w:mr.w, h:mr.h }); mapHosted=true; mapHidden=false; }
+        /* NU retrimitem aceeasi cerere de gazduire: fiecare 'host' nou face ca Waze sa-si mute harta (strat nou) -> dupa mai multe la rand
+           memoria de pixeli a serviciului se umplea ("layer refused: pixel memory is full"). Fara 'unhost' fortat, doar retrimitem. */
+        var hk=mr ? mr.x+','+mr.y+','+mr.w+','+mr.h : 'hide';
+        if(mr){ if(force || hk!==lastHostKey){ cr.host('panel', { target:'map', x:mr.x, y:mr.y, w:mr.w, h:mr.h }); lastHostKey=hk; } mapHosted=true; mapHidden=false; }
         /* harta nu e in widget: o "gazduim ascunsa" -> Waze nu mai deseneaza nimic (cam 1 cadru/s), in loc sa o deseneze sub bordul nostru */
-        else if(cr.hostHide){ cr.host('panel', { target:'map', x:600, y:120, w:720, h:480, shown:false, hide:true }); mapHosted=false; if(!mapHidden){ mapHidden=true; DBG('waze: harta ascunsa (Waze face cam 1 cadru/s)'); } }
-        else if(mapHosted){ if(cr.unhost) cr.unhost('map'); mapHosted=false; }
+        else if(cr.hostHide){ if(hk!==lastHostKey){ cr.host('panel', { target:'map', x:600, y:120, w:720, h:480, shown:false, hide:true }); lastHostKey=hk; } mapHosted=false; if(!mapHidden){ mapHidden=true; DBG('waze: harta ascunsa (Waze face cam 1 cadru/s)'); } }
+        else if(mapHosted){ if(cr.unhost) cr.unhost('map'); mapHosted=false; lastHostKey=''; }
       } catch(e){ log.warn('host: '+(e&&e.message||e)); }
     }
   }
@@ -1569,7 +1572,7 @@ function startEngine(ctx){
       try {
         // o SINGURA data: la reconectare clientul isi reface singur straturile (altfel +11MB la fiecare reconectare)
         if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:49, x:0, y:0, w:W, h:H, iw:W, ih:H, backing:Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) });
-        wazeHeld=0; mapHidden=false;
+        wazeHeld=0; mapHidden=false; lastHostKey='';   // renderer nou: hostul trebuie trimis din nou
         engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
         if(waze){ waze.hosting(cr.hostLayers===true); rehostMap(); }
@@ -1588,7 +1591,7 @@ function startEngine(ctx){
     });
     cr.on('budget', function(cap, max, reason){ if(cap>0) budgetCap=cap; DBG('buget banda: '+cap+'/'+max+' KB/s '+(reason||'')); });
     cr.on('disconnected', function(){ DBG('cluster-render deconectat'); });
-    cr.on('hosting', function(target, ev){ try { if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); } catch(e){} });
+    cr.on('hosting', function(target, ev){ try { if(target==='map' && !(ev && (ev.state==='live' || ev.state==='waiting'))) lastHostKey=''; if(waze && target==='map') waze.hostState(ev&&ev.state, ev&&ev.reason); } catch(e){} });   // serviciul a inchis hostul -> urmatorul rehost se trimite
     cr.connect();
 
     // randare la FPS ales: timer-ul e SINGURUL care deseneaza, la rata aleasa in Setari
