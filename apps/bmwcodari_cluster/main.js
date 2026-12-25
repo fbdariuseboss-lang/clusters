@@ -107,6 +107,8 @@ var makeRenderer = require('./render_design.js');
 var FadeMod = require('./fade.js');
 /* plasa: daca build-ul nu a inclus designs.json, deschidem GOL (nu crapam) */
 var data; try { data = require('./designs.json'); } catch(e){ data = { designs:[], vehicles:[], active:null }; DBG('designs.json LIPSESTE din pachet: ' + (e&&e.message||e)); }
+/* MEMORIE: require() tine obiectul in cache pe viata procesului; cand bordurile se inlocuiesc (GitHub/cache), copia veche (~8MB heap) ramanea degeaba */
+try { delete require.cache[require.resolve('./designs.json')]; } catch(e){}
 var FontsMod = null; try { FontsMod = require('./kit/fonts'); } catch(e){ DBG('kit/fonts: '+(e&&e.message||e)); }
 var GpuLayers = null; try { GpuLayers = require('./gpu_layers.js'); } catch(e){ DBG('gpu_layers lipseste: '+(e&&e.message||e)); }
 var Flight = null; try { Flight = require('./flight.js'); Flight.hook(); } catch(e){ DBG('flight: '+(e&&e.message||e)); }
@@ -1054,7 +1056,7 @@ function startEngine(ctx){
     EV.slice(-3).forEach(function(x){ L.push('ev '+x); });
     return L;
   };
-  var gcAt=0, gcRss=0;
+  var gcAt=0, gcRss=0, pressAt=0;
   function histTick(now){
     if(probe) probe.tick();
     var cu=null; try { cu=process.cpuUsage(); } catch(e){}
@@ -1077,6 +1079,10 @@ function startEngine(ctx){
       /* detaliu de memorie (ce proces/categorie umple cgroup-ul): din 30 in 30 s, sau din 15 in 15 daca e aproape plina. Citeste
          toate procesele si scrie un fisier cu memoria plina, deci costa; e cronometrat ("memorie detaliu" in pagina LAG). */
       var mNow=memNow();
+      /* PRESIUNE: limita de memorie e comuna cu toate aplicatiile iDrive. La 998/1000MB platforma ne-a inchis ("shutdown requested by MainApp").
+         Peste 94% cerem o curatare (maxim la 20 s; durata e cronometrata in pagina LAG), ca sa returnam ce se poate inainte sa fim inchisi. */
+      if(GC && mNow.limit && mNow.used>=mNow.limit*0.94 && now-pressAt>20000){ pressAt=now; var gp=Date.now(); try { GC(); } catch(e){}
+        mu=process.memoryUsage(); gcRss=mu.rss/1048576; evAdd('presiune memorie '+mNow.used+'/'+mNow.limit+' -> curatare, rss='+Math.round(gcRss)+'MB'); if(probe) probe.op('curatare presiune', Date.now()-gp); }
       if(Flight && bbN%((mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85)?15:30)===0){
         var tCg=Date.now();
         try { fs.writeFileSync(CGF, JSON.stringify({ at:new Date(now).toISOString().slice(11,19), limit:mNow.used+'/'+mNow.limit, lines:Flight.cgDetail() })); } catch(e){}
@@ -1298,20 +1304,28 @@ function startEngine(ctx){
     DBG('borduri '+srcLabel+': '+data.designs.length+' (activ: '+(engine.curDesign?engine.curDesign.id:'OFF')+')');
     return true;
   }
-  function fetchBoards(){
+  function fetchBoards(auto){
     try {
+      /* cererea periodica (nu cea manuala / de la pornire) nu ruleaza in mers, la incarcare de bord sau cu memoria aproape plina */
+      if(auto===true){ var cd0=null; try { cd0=car?car.data():null; } catch(e){}
+        var m0=memNow(); if((cd0 && !cd0.demo && cd0.speed>1) || (engine.preparing && engine.preparing()) || (m0.limit && m0.used>=m0.limit*0.85)) return; }
       var https=require('https');
       var hd={'User-Agent':'bmwcodari-cluster'}; if(etag) hd['If-None-Match']=etag;
       var ro=require('url').parse(BOARDS_URL); ro.headers=hd;      // Node 8: https.get(url, optiuni, cb) nu exista -> o singura forma de optiuni
       var req=https.get(ro, function(res){
         if(res.statusCode===304){ res.resume(); return; }        // neschimbat -> nimic de descarcat
         if(res.statusCode!==200){ res.resume(); DBG('fetch borduri HTTP '+res.statusCode); return; }
-        var body=''; res.setEncoding('utf8');
-        res.on('data', function(c){ body+=c; if(body.length>12*1024*1024){ try{req.destroy();}catch(e){} } });
+        /* MEMORIE: bucati Buffer + hash incremental (inainte: string de 7MB lipit din bucati + copie la digest + copie la parse) */
+        var chunks=[], got=0, hs=require('crypto').createHash('md5'), tooBig=false;
+        res.on('data', function(c){ if(tooBig) return; got+=c.length; if(got>12*1024*1024){ tooBig=true; chunks=[]; try{req.destroy();}catch(e){} return; } chunks.push(c); hs.update(c); });
         res.on('end', function(){
-          var h=digest(body); if(h===lastBody){ etag=res.headers.etag||etag; return; }
-          var nd=null; try { nd=JSON.parse(body); } catch(e){ DBG('fetch borduri JSON invalid'); return; }
-          if(applyBoards(nd, 'GitHub')){ lastBody=h; etag=res.headers.etag||''; try { fs.writeFileSync(LIVE_PATH, body); } catch(e){} }
+          if(tooBig) return;
+          var h=hs.digest('hex'); if(h===lastBody){ chunks=null; etag=res.headers.etag||etag; return; }
+          var buf=Buffer.concat(chunks, got); chunks=null;
+          var nd=null; try { nd=JSON.parse(buf.toString('utf8')); } catch(e){ DBG('fetch borduri JSON invalid'); return; }
+          if(applyBoards(nd, 'GitHub')){ lastBody=h; etag=res.headers.etag||''; try { fs.writeFileSync(LIVE_PATH, buf); } catch(e){} }
+          buf=null; nd=null;
+          if(GC && !engine.curDesign) try { GC(); } catch(e){}
         });
       });
       req.setTimeout(8000, function(){ try{ req.destroy(); }catch(e){} });
@@ -1321,7 +1335,7 @@ function startEngine(ctx){
   function startBoardSync(){
     try { if(fs.existsSync(LIVE_PATH)){ var cached=fs.readFileSync(LIVE_PATH,'utf8'); if(applyBoards(JSON.parse(cached), 'cache')) lastBody=digest(cached); } } catch(e){}
     fetchBoards();                                        // reimprospatare acum
-    try { var t=setInterval(fetchBoards, 180000); if(t.unref) t.unref(); } catch(e){}  // + la 3 min
+    try { var t=setInterval(function(){ fetchBoards(true); }, 600000); if(t.unref) t.unref(); } catch(e){}  // + la 10 min (inainte 3 min: fiecare verificare = zeci de MB trecatori)
   }
   engine.fetchBoards = fetchBoards;   // pt diagnostic / refresh manual
 
