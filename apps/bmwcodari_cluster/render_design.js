@@ -404,28 +404,33 @@ module.exports = function (CanvasMod) {
      decoda intr-o singura bucata de ~800ms -> bucla blocata -> watchdog-ul omora aplicatia. Acum bucla respira.
      decodePNG(src) = aceeasi masinarie rulata pana la capat (folosita de configurator si de teste). */
   var imgCache=Object.create(null), decJobs=Object.create(null), ROWCHUNK=8;
-  /* poza masinii (0.5.22): sursa '@car' intr-un strat tip 'image' se rezolva aici la data URL-ul real,
-     pus din afara cu setCarPhoto (main.js, citit o data din dataDir/car.png; nimic in motor nu stie de SSH).
-     Fara poza pregatita: ramane null -> decodePNG intoarce null -> stratul arata placeholder, ca orice imagine lipsa. */
-  var _carPhotoSrc=null;
+  /* poza masinii (0.5.22, extins 0.5.38 la mai multe unghiuri): o sursa '@car', '@car2', '@car3'...
+     intr-un strat tip 'image' se rezolva aici la data URL-ul real, pus din afara cu setCarPhotoAs
+     (main.js, citit o data din dataDir/<fisier>.png per slot; nimic in motor nu stie de SSH).
+     Fara poza pregatita pe acel slot: ramane null -> decodePNG intoarce null -> placeholder. */
+  var _carPhotos=Object.create(null);   // cheie '@car'/'@car2'/... -> data URL sau null
+  var _carStamps=Object.create(null);   // aceeasi cheie -> amprenta fisierului (ca sa nu-l recitim degeaba)
   /* POZA MASINII - acelasi cod pentru stratul din bord, ecranul aplicatiei de pe unitate si Configurator.
-     loadCarPhoto(fs, fisier): citeste car.png doar cand s-a schimbat; intoarce amprenta ('' = nu exista). */
-  var _carStamp=null;
-  function loadCarPhoto(fsm, file){
+     loadCarPhotoAs(fs, fisier, cheie): citeste fisierul doar cand s-a schimbat; intoarce amprenta ('' = nu exista).
+     loadCarPhoto = varianta veche, un singur slot ('@car'), pastrata neschimbata pentru main.js existent. */
+  function loadCarPhotoAs(fsm, file, key){
+    key = key || '@car';
     var st='';
     try { var s=fsm.statSync(file); st=file+':'+s.size+':'+s.mtime.getTime(); } catch(e){}
-    if(st===_carStamp) return st;
-    _carStamp=st;
-    try { _carPhotoSrc = st ? 'data:image/png;base64,'+fsm.readFileSync(file).toString('base64') : null; }
-    catch(e){ _carPhotoSrc=null; _carStamp=null; }
+    if(st===_carStamps[key]) return st;
+    _carStamps[key]=st;
+    try { _carPhotos[key] = st ? 'data:image/png;base64,'+fsm.readFileSync(file).toString('base64') : null; }
+    catch(e){ _carPhotos[key]=null; _carStamps[key]=null; }
     return st;
   }
+  function loadCarPhoto(fsm, file){ return loadCarPhotoAs(fsm, file, '@car'); }
   /* masina desenata (car_placeholder.js), acelasi loc tinut peste tot cat nu exista poza reala */
   var _carDemo;
   function carDemo(){ if(_carDemo===undefined){ try { _carDemo=require('./car_placeholder.js'); } catch(e){ _carDemo=null; } } return _carDemo; }
-  /* poza (sau masina desenata) incadrata in cutia data: proportii pastrate, centrata, asezata jos */
-  function drawCarPhoto(cv, x, y, w, h, op){
-    var real=decodePNG('@car'), im=real || (carDemo() ? decodePNG(carDemo()) : null), ob=im&&im._ob;
+  /* poza (sau masina desenata) incadrata in cutia data: proportii pastrate, centrata, asezata jos.
+     key: ce slot de poza arata acest strat ('@car' implicit, pentru straturile vechi fara src propriu) */
+  function drawCarPhoto(cv, x, y, w, h, op, key){
+    var real=decodePNG(key || '@car'), im=real || (carDemo() ? decodePNG(carDemo()) : null), ob=im&&im._ob;
     if(ob && !ob.empty){
       var ow=ob.x1-ob.x0, oh=ob.y1-ob.y0, k=Math.min(w/ow, h/oh);
       blendIm(cv, im, x+(w-ow*k)/2-ob.x0*k, y+h-ob.y1*k, im.w*k, im.h*k, op);
@@ -550,7 +555,7 @@ module.exports = function (CanvasMod) {
       try { j=parsePngJob(src); if(!j) continue; decJobs[src]=j; startInflate(j); } catch(e){ delete decJobs[src]; }
       return; } }
   function decodePNG(dataUrl){
-    if(dataUrl==='@car'){ dataUrl=_carPhotoSrc; if(!dataUrl) return null; }
+    if(typeof dataUrl==='string' && dataUrl.indexOf('@car')===0){ dataUrl=_carPhotos[dataUrl]; if(!dataUrl) return null; }
     if(imgCache[dataUrl]!==undefined) return imgCache[dataUrl];
     pngDecodeStep(dataUrl, Infinity, false);
     return imgCache[dataUrl]===undefined ? null : imgCache[dataUrl];
@@ -834,7 +839,7 @@ module.exports = function (CanvasMod) {
     }
     if(t==='imagebar' || (t==='image' && e.fillSrc)){ drawProgress(cv,e,w,h,cx,cy,op); return; }
     if(t==='image'){
-      if(e.src==='@car' && !ang){ drawCarPhoto(cv, cx-w/2, cy-h/2, w, h, op); return; }
+      if(typeof e.src==='string' && e.src.indexOf('@car')===0 && !ang){ drawCarPhoto(cv, cx-w/2, cy-h/2, w, h, op, e.src); return; }
       var im=decodePNG(e.src);
       if(im){ if(ang) blendScaledRot(cv, im.data, im.w, im.h, cx, cy, w, h, op, ang, im.dw!=null?im:null);
         else blendIm(cv, im, cx-w/2, cy-h/2, w, h, op); }
@@ -1274,7 +1279,7 @@ module.exports = function (CanvasMod) {
       return { x0:Math.min(b1.x0,b2.x0), y0:Math.min(b1.y0,b2.y0), x1:Math.max(b1.x1,b2.x1), y1:Math.max(b1.y1,b2.y1) };
     }
     if(layer.type==='image'){
-      if(e.src==='@car' && !e._rot) return { x0:cx-w/2-2, y0:cy-h/2-2, x1:cx+w/2+2, y1:cy+h/2+2 };
+      if(typeof e.src==='string' && e.src.indexOf('@car')===0 && !e._rot) return { x0:cx-w/2-2, y0:cy-h/2-2, x1:cx+w/2+2, y1:cy+h/2+2 };
       var im=decodePNG(e.src);
       if(im && im._ob && !im._ob.empty){
         var ob=im._ob, sx=w/im.w, sy=h/im.h;
@@ -1780,6 +1785,7 @@ module.exports = function (CanvasMod) {
   function imageMem(){ var n=0, px=0; for(var k in imgCache){ var im=imgCache[k]; if(im&&im.w&&im.data){ n++; px+=im.data.length/4; } } return { n:n, mb:Math.round(px*4/1048576) }; }
   return { steadyLeaf: steadyLeaf, flagTag: flagTag, prefetchImages: prefetch, txtStyle: txtStyle, txtExt: txtExt, styledGlyph: styledGlyph, richMark: richMark, normFam: normFam, putImage: putImage, hasImage: hasImage, peekImage: peekImage, render: render, cutBounds: cutBounds, renderIncremental: renderIncremental, prepareIncremental: prepareIncremental, mapRect: mapRect, applyTokens: applyTokens, famOf: famOf, colAlpha: colAlpha, notifLeaves: notifLeaves, applyNotif: applyNotif, widgetMuted: widgetMuted, drawUnit: drawUnit, applyWidgets: applyWidgets, shiftGroups: shiftGroups, shiftUnits: shiftUnits, shiftKey: shiftKey, shiftThreshold: shiftThreshold, widgetDefaultIndex: widgetDefaultIndex, widgetNextIdx: widgetNextIdx, ptsMap: ptsMap, bval: bval, widgetInfo: widgetInfo, effective: effective, decodePNG: decodePNG, pngDecodeStep: pngDecodeStep, cutCoverRow: cutCoverRow, cutBounds: cutBounds, DRIVE_MODES: DRIVE_MODES, clearImageCache: clearImageCache, imageMem: imageMem,
     drawLeaf: drawLayer, attachPath: attachPath, fullImage: fullImage, mbar: { edgeX: edgeX, geom: mbarGeom, tip: mbarTip, style: mbarStyle, pad: mbarPad, vert: mbarVert }, unitDynamic: unitDynamic, units: function(design){ if(design._annot!==_bars){ annotate(design); wdef(design,'_annot',_bars); } return buildUnits(flattenLeaves(design.root||[], [])); }, dropImage: function(src){ delete imgCache[src]; },
-    loadCarPhoto: loadCarPhoto, drawCarPhoto: drawCarPhoto,
-    setCarPhoto: function(dataUrl){ _carPhotoSrc=dataUrl||null; _carStamp=null; } };
+    loadCarPhoto: loadCarPhoto, loadCarPhotoAs: loadCarPhotoAs, drawCarPhoto: drawCarPhoto,
+    setCarPhoto: function(dataUrl){ _carPhotos['@car']=dataUrl||null; _carStamps['@car']=null; },
+    setCarPhotoAs: function(key, dataUrl){ _carPhotos[key]=dataUrl||null; _carStamps[key]=null; } };
 };
