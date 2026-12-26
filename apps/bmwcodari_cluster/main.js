@@ -717,7 +717,7 @@ function startEngine(ctx){
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
       if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
-              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))) fade.go(!!(ctx.settings && ctx.settings.get && ctx.settings.get('opening_anim')==='off'));   // afisam abia cand TOT e incarcat si confirmat de renderer
+              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))) fade.go(true);   // afisam abia cand TOT e incarcat si confirmat de renderer
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       ccApply();

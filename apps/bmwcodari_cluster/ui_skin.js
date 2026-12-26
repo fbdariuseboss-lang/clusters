@@ -4,7 +4,7 @@
    Node 8 (ES5). Folosire: require('./ui_skin.js')(opt, skin) -> { home, drawTop, drawSettings, drawLogs } */
 var W = 1600, H = 520;
 var VNAME = { petrol: 'PETROL', diesel: 'DIESEL', hybrid: 'HYBRID' };
-var SETNAMES = { fps: 'Cluster FPS', speed_rate: 'Speed: updates/s', netezire: 'Smoothing', opening_anim: 'Opening animation', rezervor: 'Fuel tank (liters)', hp: 'Max power (hp)', nm: 'Max torque (Nm)', vehicle_traction: 'Traction (2WD/4WD)', fus_orar: 'Time zone', unit_temp: 'Temperature unit', unit_speed: 'Speed unit', unit_dist: 'Distance unit', unit_power: 'Power unit' };
+var SETNAMES = { fps: 'Cluster FPS', speed_rate: 'Speed: updates/s', netezire: 'Smoothing', rezervor: 'Fuel tank (liters)', hp: 'Max power (hp)', nm: 'Max torque (Nm)', vehicle_traction: 'Traction (2WD/4WD)', fus_orar: 'Time zone', unit_temp: 'Temperature unit', unit_speed: 'Speed unit', unit_dist: 'Distance unit', unit_power: 'Power unit' };
 
 var SKIN = { name: 'Center', layout: 'center', bg: [[17,18,21],[9,10,12]], glows: [{ x: 800, y: 230, rw: 640, rh: 200, col: [255,255,255], a: 20 }], ink: [240,241,243], mut: [132,136,144], accent: [240,241,243], accent2: [0,153,218], onAccent: [12,12,14], panel: [26,27,31], edge: [255,255,255], edgeA: 34, btn: 'text', radius: 10, mark: 'stripes', sub: [132,136,144], value: [0,170,235], logBg: [13,14,16] };
 
