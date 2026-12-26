@@ -536,8 +536,59 @@ function startEngine(ctx){
   /* cele doua moduri de schimbare a widgetului (setarea widget_mode) */
   var CURTAIN=require('./widget_curtain.js')({ log:function(t){ DBG('widget: '+t); }, connect:function(){ return new ClusterRender(ctx.spec.id+'_3', DEFAULT_PATH); } });
   function hiddenMode(){ return true; }   // bordul se incarca ascuns si apare cand e gata (fost setarea widget_mode)
+  /* TRIMITERE LA REZOLUTIE MAI MICA (design.sendScale = 0.5, optional, per bord): bordul se deseneaza tot la 1920x720 (aceeasi calitate in
+     Configurator si aceeasi logica), dar stratul de baza se trimite la jumatate pe fiecare axa (de 4 ori mai putini octeti: incarcare si
+     actualizari mai rapide) si placa video il mareste cu filtrare bilineara. Acele, barele si textele de pe GPU raman la rezolutie plina.
+     Daca serviciul refuza stratul, revenim automat la 1:1. */
+  var SS=1, sSmall=null, sW=W, sH=H, scaleBad=false;
+  function wantedScale(){ var d=engine.curDesign, v=d?+d.sendScale:0; return (v>0.4 && v<0.6 && !scaleBad && !safeLvl()) ? 0.5 : 1; }
+  function makeLayer(s){
+    SS=s; sW=Math.round(W*s); sH=Math.round(H*s);
+    var o={ target:'panel', klass:'overlay', z:49, x:0, y:0, w:W, h:H, iw:sW, ih:sH };
+    if(s<1){ sSmall=Buffer.alloc(sW*sH*4); o.backing=sSmall; o.sampling='bilinear'; }
+    else { sSmall=null; o.backing=Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length); }
+    layer=cr.image(o);
+    return layer;
+  }
+  function setScale(s){
+    if(!cr || !layer || s===SS) return;
+    try { cr.drop(layer); } catch(e){}
+    layer=0; baseState=''; baseShownAt=0; layerShown=null;
+    makeLayer(s);
+    DBG('trimitere baza: '+(s<1?('1/'+Math.round(1/s)+' pe axa ('+sW+'x'+sH+')'):'rezolutie plina')+' layer='+layer);
+    engine.sentFull=false;
+  }
+  /* jumatate pe fiecare axa; culorile se mediaza ponderat cu alfa (marginile transparente nu intuneca) */
+  function down2(src, rects){
+    var out=[];
+    for(var i=0;i<rects.length;i++){ var r=rects[i];
+      var x0=r.x>>1, y0=r.y>>1, x1=Math.min(sW, (r.x+r.w+1)>>1), y1=Math.min(sH, (r.y+r.h+1)>>1);
+      for(var y=y0;y<y1;y++){ var o0=(y*sW+x0)*4, s0=((y*2)*W+x0*2)*4, s1=s0+W*4;
+        for(var x=x0;x<x1;x++,o0+=4,s0+=8,s1+=8){
+          var a0=src[s0+3], a1=src[s0+7], a2=src[s1+3], a3=src[s1+7], a=a0+a1+a2+a3;
+          if(a===0){ sSmall[o0]=0; sSmall[o0+1]=0; sSmall[o0+2]=0; sSmall[o0+3]=0; }
+          else if(a===1020){ sSmall[o0]=(src[s0]+src[s0+4]+src[s1]+src[s1+4]+2)>>2; sSmall[o0+1]=(src[s0+1]+src[s0+5]+src[s1+1]+src[s1+5]+2)>>2; sSmall[o0+2]=(src[s0+2]+src[s0+6]+src[s1+2]+src[s1+6]+2)>>2; sSmall[o0+3]=255; }
+          else { sSmall[o0]=(src[s0]*a0+src[s0+4]*a1+src[s1]*a2+src[s1+4]*a3)/a; sSmall[o0+1]=(src[s0+1]*a0+src[s0+5]*a1+src[s1+1]*a2+src[s1+5]*a3)/a; sSmall[o0+2]=(src[s0+2]*a0+src[s0+6]*a1+src[s1+2]*a2+src[s1+6]*a3)/a; sSmall[o0+3]=(a+2)>>2; }
+        } }
+      out.push({ x:x0, y:y0, w:x1-x0, h:y1-y0 }); }
+    return out;
+  }
+  function packRectsSmall(rects){
+    var total=0, i; for(i=0;i<rects.length;i++) total+=rects[i].w*rects[i].h*4;
+    var out=Buffer.allocUnsafe(total), o=0;
+    for(i=0;i<rects.length;i++){ var r=rects[i], rb=r.w*4; for(var y=0;y<r.h;y++){ var q=((r.y+y)*sW+r.x)*4; sSmall.copy(out, o, q, q+rb); o+=rb; } }
+    return out;
+  }
+  /* trimite baza (plina sau pe dreptunghiuri) pe calea potrivita; intoarce octetii trimisi */
+  function pushBase(src, rects){
+    if(SS>=1){ if(!rects){ cr.pixels(layer, null, src); return src.length; } var pk=packRects(src, rects); cr.pixels(layer, rects, pk); return pk.length; }
+    var sr=down2(src, rects||[{ x:0, y:0, w:W, h:H }]);
+    if(!rects){ cr.pixels(layer, null, sSmall); return sSmall.length; }
+    var pk2=packRectsSmall(sr); cr.pixels(layer, sr, pk2); return pk2.length;
+  }
   /* schimbare de widget cu strat ascuns: in loc de cadrul intreg urcam intai stratul; cadrul pleaca dupa ce stratul apare */
   function hideSwap(src, rects, rate){
+    if(SS<1) return false;   // trimitere redusa: schimbarea de widget merge direct pe baza (fara perdeaua cu strat ascuns)
     if(SW.stage()!=='render' || !hiddenMode() || !rects || !rects.length || !(gpu&&gpu.live)) return false;
     var h=CURTAIN.prepare(src, rects, W, H);
     if(!h) return false;
@@ -725,7 +776,7 @@ function startEngine(ctx){
         return;
       }
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
-      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
+      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; setScale(wantedScale()); fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
               && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))){   // afisam abia cand TOT e incarcat si confirmat de renderer
         if(gpu && !gpu.failed) DBG('incarcare: piese GPU '+Math.round(gpu.prepMs||0)+'ms, cea mai lenta: '+(gpu.stepWho||'?')+' '+Math.round(gpu.stepMax||0)+'ms, '+gpu.pieces.length+' piese');
@@ -782,12 +833,11 @@ function startEngine(ctx){
       var rate=Math.max(500, budgetCap)*1024*0.55/1000;                       // octeti/ms permisi
       if(!res.full && hideSwap(src, res.rects, rate)){ lastKey=key; ST.frames++; ST.sumMs+=tRender; return; }
       if(res.full){                                 // primul cadru / bord nou -> trimite tot
-        cr.pixels(layer, null, src); fullIn=900; ST.fulls++; engine.sentFull=true; nbytes=src.length;
+        nbytes=pushBase(src, null); fullIn=900; ST.fulls++; engine.sentFull=true;
       } else if(!(gpu&&gpu.live) && --fullIn<=0){    // resync periodic rar (doar calea veche; un cadru de 5.5MB = sacadare)
-        cr.pixels(layer, null, src); fullIn=900; ST.fulls++; engine.sentFull=true; nbytes=src.length;
+        nbytes=pushBase(src, null); fullIn=900; ST.fulls++; engine.sentFull=true;
       } else if(res.rects && res.rects.length){     // doar regiunile schimbate
-        var pk=packRects(src, res.rects); cr.pixels(layer, res.rects, pk); ST.parts++;
-        nbytes=pk.length; ST.rectSum+=res.rects.length;
+        nbytes=pushBase(src, res.rects); ST.parts++; ST.rectSum+=res.rects.length;
         for(var ri=0; ri<res.rects.length; ri++) ST.dirtySum += res.rects[ri].w*res.rects[ri].h;
       } else { ST.skips++; }                         // schimbare de sig dar niciun strat vizibil afectat
       var tPush=Date.now()-tp;
@@ -1503,7 +1553,7 @@ function startEngine(ctx){
     cr.on('ready', function(){
       try {
         // o SINGURA data: la reconectare clientul isi reface singur straturile (altfel +11MB la fiecare reconectare)
-        if(!layer) layer = cr.image({ target:'panel', klass:'overlay', z:49, x:0, y:0, w:W, h:H, iw:W, ih:H, backing:Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length) });
+        if(!layer) makeLayer(wantedScale());
         wazeHeld=0; mapHidden=false; lastHostKey='';   // renderer nou: hostul trebuie trimis din nou
         engine.resetFrame();   // (re)conectat -> primul cadru trimis integral
         log.info('bmwcodari: layer='+layer+(layer?'':' (REFUZAT - klass/pool)'));
@@ -1519,6 +1569,7 @@ function startEngine(ctx){
     });
     cr.on('refused', function(op, ref, reason){
       var s=op+' '+ref+': '+reason; REFUSED.push(s); if(REFUSED.length>4) REFUSED.shift(); DBG('REFUZAT '+s);
+      if(ref===layer && SS<1){ scaleBad=true; DBG('trimitere redusa refuzata -> revin la rezolutie plina'); setScale(1); engine.resetFrame(); return; }
       if(gpu) gpu.refused(ref, reason, 0);
     });
     cr.on('budget', function(cap, max, reason){ if(cap>0) budgetCap=cap; DBG('buget banda: '+cap+'/'+max+' KB/s '+(reason||'')); });
