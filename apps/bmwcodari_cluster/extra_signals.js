@@ -204,7 +204,7 @@ module.exports=function(deps){
   var sli={ v:0, unit:'kmh', raw:'nu a venit' };
   var SLI_W={ NICHT_VERFUEGBAR:0, BESCHRAENKUNG:1, AUFHEBUNG:2, UNGUELTIG:3 };
   /* loguri pentru limita: cate mesaje au venit, ultimele diferite (brut), ce mai apare in datele de afisaj si in catalogul masinii */
-  var lim={ n:0, at:0, hist:[], disp:{}, cat:null, catState:'necitit', odo:[] };
+  var lim={ n:0, at:0, hist:[], disp:{}, cat:null, catState:'necitit', odo:[], ctx:[] };
   function hhmm(){ return new Date().toISOString().slice(11,19); }
   function noteSli(v){
     lim.n++; lim.at=Date.now();
@@ -226,9 +226,10 @@ module.exports=function(deps){
     if(lim.cat) return; lim.cat=[]; lim.catState='se citeste';
     require('fs').readFile(deps.catalogPath||'/etc/oap/someip/someip-interfaces.json','utf8',function(err,txt){
       if(err){ lim.catState='negasit ('+(err.code||err.message)+')'; return; }
-      var re=/"([A-Za-z0-9_.]{3,120})"/g, want=/TrafficSign|SpeedLimit|LimitSpeed|Tempolimit|SpeedWarning|Limiter|ManualSpeed/i, pos=0, seen={}, seenO={}, oWant=/Odometer|Mileage|Kilometer|KmStand|TotalDist|DistanceTotal|OverallDist|Laufleistung|TripMeter|Strecke/i, STEP=16384;
+      var re=/"([A-Za-z0-9_.]{3,120})"/g, want=/TrafficSign|SpeedLimit|LimitSpeed|Tempolimit|SpeedWarning|Limiter|ManualSpeed/i, pos=0, seen={}, seenO={}, oWant=/MileageVehicle|Odometer|DistanceTotal|KmStand|TotalDist|OverallDist|Laufleistung|TripMeter|TotalMileage/i, cWant=/MileageVehicle|DistanceTotal|Odometer/i, STEP=16384;
       (function step(){ var part=txt.substr(pos,STEP+200), m; re.lastIndex=0;
         while((m=re.exec(part))){ if(want.test(m[1]) && !seen[m[1]]){ seen[m[1]]=1; if(lim.cat.length<60) lim.cat.push(m[1]); }
+          if(cWant.test(m[1]) && lim.ctx.length<3 && !seenO['c'+m[1]]){ seenO['c'+m[1]]=1; var sn=txt.substr(Math.max(0,pos+m.index-150),300).replace(/\s+/g,' '); if(lim.ctx.indexOf(sn)<0 && !(lim.ctx.length && sn.indexOf(lim.ctx[lim.ctx.length-1].slice(100,200))>=0)) lim.ctx.push(sn); }
           if(oWant.test(m[1]) && !seenO[m[1]]){ seenO[m[1]]=1; if(lim.odo.length<60) lim.odo.push(m[1]); } }
         pos+=STEP; if(pos<txt.length) setTimeout(step,8); else { txt=null; lim.catState='gata, '+lim.cat.length+' nume'; } })();
     });
@@ -307,7 +308,8 @@ module.exports=function(deps){
   function tripLines(){
     var o=[], s=cons.fields||'', i;
     o.push('KM TOTALI MASINA: '+(ODO.at ? Math.round(ODO.val)+' km   (camp '+ODO.key+', valoare citita '+ODO.val+', acum '+Math.round((Date.now()-ODO.at)/1000)+'s)' : 'nu am gasit niciun camp de kilometraj in datele citite (inca)'));
-    if(!ODO.at){ searchCatalog(); var on2=(lim.odo||[]).join(' '); o.push('km in catalogul masinii ('+lim.catState+'): '+(on2?'':'nimic gasit')); for(i=0;i<on2.length && i<660;i+=110) o.push('   '+on2.slice(i,i+110)); }
+    if(!ODO.at){ searchCatalog(); var on2=(lim.odo||[]).join(' '); o.push('km in catalogul masinii ('+lim.catState+'): '+(on2?'':'nimic gasit')); for(i=0;i<on2.length && i<330;i+=110) o.push('   '+on2.slice(i,i+110));
+      (lim.ctx||[]).forEach(function(t,n){ for(i=0;i<t.length;i+=110) o.push((i?'   ':'ctx'+(n+1)+': ')+t.slice(i,i+110)); }); }
     if(!ODO.at){ var ks=ODO.keys||'(BasicDataSet nu a trimis nimic)'; for(i=0;i<ks.length && i<330;i+=110) o.push((i?'   ':'campuri BasicDataSet: ')+ks.slice(i,i+110)); }
     for(i=0;i<s.length && i<420;i+=105) o.push((i?'NOU DRUM ...  ':'NOU DRUM campuri activ: ')+s.slice(i,i+105));
     if(!s) o.push('NOU DRUM campuri activ: (nu a venit bcData)');
