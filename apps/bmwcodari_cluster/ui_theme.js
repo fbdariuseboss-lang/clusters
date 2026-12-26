@@ -12,7 +12,8 @@ T.LEVEL = { off: [140, 140, 150, 255], busy: [255, 190, 60, 255], ok: [70, 210, 
 T.a = function (col, al) { return [col[0], col[1], col[2], al]; };
 
 /* paralelogram (sk = cat se inclina varful) si conturul lui */
-T.slab = function (c, x, y, w, h, sk, col) { c.convex([[x + sk, y], [x + w + sk, y], [x + w, y + h], [x, y + h]], col); };
+/* pe unitate c e un Recorder (are quad), in fundal e canvas.js (are convex) */
+T.slab = function (c, x, y, w, h, sk, col) { var p = [[x + sk, y], [x + w + sk, y], [x + w, y + h], [x, y + h]]; if (c.convex) c.convex(p, col); else c.quad(p, col); };
 T.slabEdge = function (c, x, y, w, h, sk, wd, col) {
   var p = [[x + sk, y], [x + w + sk, y], [x + w, y + h], [x, y + h], [x + sk, y]], i;
   for (i = 1; i < p.length; i++) c.line(p[i - 1][0], p[i - 1][1], p[i][0], p[i][1], wd, col);
