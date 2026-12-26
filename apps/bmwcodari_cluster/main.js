@@ -732,6 +732,7 @@ function startEngine(ctx){
   var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
   function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
   var cr2=null, gpuTextOff='';
+  var INTROC=require('./intro_curtain.js')({ log:function(t){ DBG('animatie: '+t); }, connect:function(){ return new ClusterRender(ctx.spec.id+'_4', DEFAULT_PATH); } });
   /* rolul unui strat pentru animatia de deschidere: stratul de baza (fundal copt) sau o piesa GPU (bare, highlight, text, rest) */
   function introRole(client, ref){
     var ci=(client===cr2)?1:0, ps=(gpu&&gpu.pieces)||[];
@@ -761,8 +762,10 @@ function startEngine(ctx){
   function gpuWanted(){ try { return !safeLvl() && !!GpuLayers && !!curQuant && !gpuOff; } catch(e){ return false; } }
   function gpuReset(){ if(gpu){ try { gpu.drop(); } catch(e){} } gpu=null; gpuTried=false; }
   /* semnalele pregatite o data si refolosite de bucla principala si de placa video (inainte: de ~50 ori pe secunda) */
-  var sigC=null, sigAt=0;
-  function liveSig(){ var now=Date.now(); if(!sigC || now-sigAt>=45){ sigC=buildSig(car ? car.data() : { demo:false }); sigAt=now; } return sigC; }
+  var sigC=null, sigAt=0, introSweep=null;   // introSweep: la animatia de deschidere, bara + cifra de viteza / turatie urca spre valori de test si revin la cele reale
+  function liveSig(){ var now=Date.now(); if(!sigC || now-sigAt>=45){ sigC=buildSig(car ? car.data() : { demo:false });
+      if(introSweep){ var sw=introSweep; sigC.viteza=sigC.viteza+(sw.v-sigC.viteza)*sw.w; sigC.turatie=sigC.turatie+(sw.r-sigC.turatie)*sw.w; sigC.viteza_txt=speedTxt(Math.round(sigC.viteza)); sigC.viteza_lipsa=false; }
+      sigAt=now; } return sigC; }
   engine.resetFrame = function(){ SW.abort('bord reincarcat'); sigAt=0; gpuReset(); incrState=newIncr(); lastKey=''; fullIn=0; engine.sentFull=false; engine.prepAt=Date.now(); };  // forteaza cadru complet urmator
 
   /* O SINGURA randare: ia ultimele date (live sau demo) si le deseneaza pe cluster. */
@@ -776,11 +779,11 @@ function startEngine(ctx){
         return;
       }
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
-      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; setScale(wantedScale()); fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
+      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; setScale(wantedScale()); fade.arm(); if(engine.curDesign.intro==='center') INTROC.warm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
               && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))){   // afisam abia cand TOT e incarcat si confirmat de renderer
         if(gpu && !gpu.failed) DBG('incarcare: piese GPU '+Math.round(gpu.prepMs||0)+'ms, cea mai lenta: '+(gpu.stepWho||'?')+' '+Math.round(gpu.stepMax||0)+'ms, '+gpu.pieces.length+' piese');
-        fade.go(engine.curDesign.intro||'', introRole);   // animatia aleasa pe bord (Configurator); fara -> apare direct
+        fade.go(engine.curDesign.intro||'', introRole, { sweep:function(sw){ introSweep=sw; sigAt=0; }, curtain:function(st){ INTROC.update(st); } });   // animatia aleasa pe bord (Configurator); fara -> apare direct
       }
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
