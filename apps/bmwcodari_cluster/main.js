@@ -977,22 +977,22 @@ function startEngine(ctx){
   engine.status=function(){
     var now=Date.now(), age=now-selAt, d=engine.curDesign, nm=d?(d.name||d.id):'';
     function r(level,title,detail,pct){ return { level:level, title:title, detail:detail||'', pct:pct }; }
-    if(!d) return CRASHNOTE ? r('warn','Ultima data aplicatia s-a oprit','Apasa aici pentru detalii') : r('off','Cluster din fabrica', engine.setupDone ? 'Alege un bord ca sa apara pe ceasuri' : 'Fa intai setarile de mai jos');
-    if(engine.renderErr && now-engine.renderErr.at<15000) return r('err','Eroare la desenarea bordului', engine.renderErr.msg.slice(0,70));
-    if(!cr || !cr.ready) return age>8000 ? r('err','Nu am legatura cu ceasurile','serviciul cluster-render nu raspunde') : r('busy','Ma conectez la ceasuri','');
-    if(!layer) return r('err','Ceasurile au refuzat bordul', REFUSED[REFUSED.length-1]||'strat refuzat');
+    if(!d) return CRASHNOTE ? r('warn','The app stopped last time','Tap here for details') : r('off','Factory cluster', engine.setupDone ? 'Choose a cluster to show it on the gauges' : 'Do the settings below first');
+    if(engine.renderErr && now-engine.renderErr.at<15000) return r('err','Cluster drawing error', engine.renderErr.msg.slice(0,70));
+    if(!cr || !cr.ready) return age>8000 ? r('err','No connection to the gauges','the cluster-render service is not responding') : r('busy','Connecting to the gauges','');
+    if(!layer) return r('err','The gauges refused the cluster', REFUSED[REFUSED.length-1]||'layer refused');
     var prep=engine.warming || engine.preparing() || !engine.sentFull, pAge=now-Math.max(engine.prepAt||0, selAt);
     if(prep){
       var n=(incrState.units&&incrState.units.length)||0, pct=n?Math.min(95,Math.round(90*(incrState._pi||0)/n)):5;
-      return pAge>45000 ? r('err','Incarcarea dureaza prea mult', nm+' - blocat la '+pct+'%') : r('busy','Se incarca bordul '+pct+'%', nm, pct);
+      return pAge>45000 ? r('err','Loading is taking too long', nm+' - stuck at '+pct+'%') : r('busy','Loading cluster '+pct+'%', nm, pct);
     }
-    if(baseState!=='-' && baseState!=='shown' && !/^shown/.test(baseState) && age>8000) return r('err','Ceasurile nu afiseaza bordul','stare: '+baseState+(REFUSED.length?' | '+REFUSED[REFUSED.length-1]:''));
-    if(safeLvl()) return r('warn','Pe ceasuri, in mod sigur '+safeLvl(), nm+' - dupa o oprire neasteptata');
-    if(gpuOff) return r('warn','Pe ceasuri, fara placa video', String(gpuOff).slice(0,70));
-    if(gpu && !gpu.live) return r('busy','Pornesc placa video', nm, 97);
+    if(baseState!=='-' && baseState!=='shown' && !/^shown/.test(baseState) && age>8000) return r('err','The gauges are not showing the cluster','state: '+baseState+(REFUSED.length?' | '+REFUSED[REFUSED.length-1]:''));
+    if(safeLvl()) return r('warn','On the gauges, in safe mode '+safeLvl(), nm+' - after an unexpected stop');
+    if(gpuOff) return r('warn','On the gauges, without GPU', String(gpuOff).slice(0,70));
+    if(gpu && !gpu.live) return r('busy','Starting the GPU', nm, 97);
     var mi=memNow();
-    if(mi.limit && mi.used && mi.used>mi.limit*0.95) return r('warn','Pe ceasuri, dar memoria e plina','aplicatiile folosesc '+mi.used+' din '+mi.limit+' MB - scoate aplicatiile nefolosite');
-    return r('ok','Bordul este pe ceasuri', nm);
+    if(mi.limit && mi.used && mi.used>mi.limit*0.95) return r('warn','On the gauges, but memory is full','apps use '+mi.used+' of '+mi.limit+' MB - close unused apps');
+    return r('ok','The cluster is on the gauges', nm);
   };
   /* pagina de eroare (de fotografiat) */
   engine.errorLines=function(){
@@ -1000,7 +1000,7 @@ function startEngine(ctx){
     if(Flight) L.push(Flight.memText());
     if(CRASHNOTE) L.push(CRASHNOTE);
     if(REFUSED.length) L.push('refuzat: '+REFUSED.slice(-2).join(' ; '));
-    L.push('=== ULTIMELE EVENIMENTE'); EV.slice(-7).forEach(function(x){ L.push(x); });
+    L.push('=== LAST EVENTS'); EV.slice(-7).forEach(function(x){ L.push(x); });
     return Flight?L.map(Flight.mask):L;
   };
   /* LAG: fiecare sacadare (bucla >250 ms sau o operatie >300 ms) cu ce se intampla atunci; raman salvate si dupa o oprire */
@@ -1258,7 +1258,7 @@ function startEngine(ctx){
   function buildReport(code){
     var full=buildFullReport(code); engine.logFull=full;
     var src=full.split('\n'), out=[], i, n=0;
-    for(i=0;i<src.length;i++){ var ln=src[i]; if(ln.indexOf('=== ULTIMELE EVENIMENTE')===0) break;   // jurnalul intern il tratam separat mai jos
+    for(i=0;i<src.length;i++){ var ln=src[i]; if(ln.indexOf('=== LAST EVENTS')===0) break;   // jurnalul intern il tratam separat mai jos
       if(KEEP.test(ln)){ if(/^  P /.test(ln)) continue; out.push(ln); } }
     // cele mai grele 3 secunde din istoric (lagul la accelerari)
     var worst=HIST.slice().filter(function(h){ return h.lag>100; }).sort(function(a,b){ return b.lag-a.lag; }).slice(0,3);
@@ -1267,7 +1267,7 @@ function startEngine(ctx){
     if(BLK.length){ out.push('=== BLOCAJE >250ms:'); BLK.slice(-3).forEach(function(b){ out.push(' acum '+(((Date.now()-b.t)/1000)|0)+'s: '+b.ms+'ms op='+b.op); }); }
     else out.push('BLOCAJE >250ms: niciunul');
     try { engine.lagLines().slice(0,16).forEach(function(x){ out.push(String(x).slice(0,160)); }); } catch(e){}
-    out.push('=== ULTIMELE EVENIMENTE');
+    out.push('=== LAST EVENTS');
     DIAG_LINES.slice(-6).forEach(function(x){ out.push(String(x).slice(0,120)); });
     out.push('(raport scurt)');
     return out.join('\n');

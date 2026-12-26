@@ -10,7 +10,7 @@ var LIST = { x: 820, y: 112, w: 740, h: 296 }, ROW0 = 116;     // lista borduril
 var STATUS = { x: 820, y: 14, w: 740, h: 86 };
 var BTN_Y = 436, BTN_H = 64;
 var BTNS = [{ x: 44, w: 214, label: 'CLUSTERS', tab: 'boards' }, { x: 278, w: 214, label: 'SETTINGS', tab: 'set' }, { x: 512, w: 214, label: 'LOGS', tab: 'logs' }];
-var VNAME = { petrol: 'BENZINA', diesel: 'DIESEL', hybrid: 'HIBRID' };
+var VNAME = { petrol: 'PETROL', diesel: 'DIESEL', hybrid: 'HYBRID' };
 var txt = T.txt, width = T.width, center = T.center, a = T.a;
 
 module.exports = function (opt) {
@@ -51,7 +51,7 @@ module.exports = function (opt) {
     txt(c, opt.clip(c, s.title, 26, w - 160, 'bold'), x + 32, y + 53, 26, s.level === 'err' ? col : T.INK);
     txt(c, opt.clip(c, s.detail, 15, w - 60, 'label'), x + 32, y + h - 12, 15, T.MUT, 'label');
     if (s.level === 'busy' && s.pct != null) { c.fillRect(x + 32, y + h - 4, w - 64, 3, T.EDGE); c.fillRect(x + 32, y + h - 4, Math.round((w - 64) * s.pct / 100), 3, col); }
-    if (more) { txt(c, 'DETALII >', x + w - 22 - width(c, 'DETALII >', 15), y + 26, 15, col); if (!menuOpen) c.target(x, y, w, h, function () { engine.ui.tab = 'err'; }, 'top:err', 16); }
+    if (more) { txt(c, 'DETAILS >', x + w - 22 - width(c, 'DETAILS >', 15), y + 26, 15, col); if (!menuOpen) c.target(x, y, w, h, function () { engine.ui.tab = 'err'; }, 'top:err', 16); }
   }
 
   /* un bord pe rand: miniatura + nume (b = null -> OFF, bordul din fabrica) */
@@ -73,7 +73,7 @@ module.exports = function (opt) {
     vn = (b && vl.length > 1 && active) ? (VNAME[engine.variantNow(b)] || '') : '';
     nx = x + w + 20;
     txt(c, opt.clip(c, name, 24, LIST.x + LIST.w - nx - 20, 'bold'), nx, y + h / 2 - 2, 24, active ? T.WHITE : T.INK);
-    sub = active ? (vn ? 'ACTIV - ' + vn : 'ACTIV') : (rec ? 'RECOMANDAT' : '');
+    sub = active ? (vn ? 'ACTIVE - ' + vn : 'ACTIVE') : (rec ? 'RECOMMENDED' : '');
     if (sub) txt(c, sub, nx, y + h / 2 + 24, 15, active ? T.RED : T.CYAN);
     if (!engine.variantMenu) c.target(x, y, LIST.w - 14, h + 6, function () { if (b && engine.pickBoard) engine.pickBoard(b); else engine.setSelected(b ? b.id : null); }, 'board:' + (b ? b.id : 'OFF'), 4);
   }
@@ -89,7 +89,7 @@ module.exports = function (opt) {
     c.roundRect(bx, by, bw, bh, 16, [8, 16, 36, 246]); c.strokeRoundRect(bx, by, bw, bh, 16, 2, T.EDGE);
     T.slab(c, bx + 24, by + 18, 38, 4, 6, T.MB); T.slab(c, bx + 66, by + 18, 22, 4, 6, T.MD); T.slab(c, bx + 92, by + 18, 22, 4, 6, T.MR);
     txt(c, opt.clip(c, (b.name || b.id), 22, bw - 40, 'bold'), bx + 24, by + 52, 22, T.WHITE);
-    txt(c, 'Alege motorizarea', bx + 24, by + 74, 15, T.MUT, 'label');
+    txt(c, 'Choose engine', bx + 24, by + 74, 15, T.MUT, 'label');
     y = by + 90;
     function row(label, sub, on, best, run, key) {
       c.roundRect(bx + 20, y, bw - 40, rh, 10, on ? T.RED : [20, 32, 60, 255]); if (!on) c.strokeRoundRect(bx + 20, y, bw - 40, rh, 10, 1, best ? T.CYAN : T.EDGE);
@@ -99,11 +99,11 @@ module.exports = function (opt) {
     }
     vs.forEach(function (v, k) {
       var best = k === 0 && engine.motor === v;
-      row(VNAME[v] || v, (best ? 'OPTIMAL' : '') + (v === cur && active ? (best ? '  -  ACTIV' : 'ACTIV') : ''), v === cur && active, best,
+      row(VNAME[v] || v, (best ? 'OPTIMAL' : '') + (v === cur && active ? (best ? '  -  ACTIVE' : 'ACTIVE') : ''), v === cur && active, best,
         function () { engine.variantMenu = null; engine.setSelected(b.id, v); }, 'vmenu:' + v);
     });
-    if (active) row('OFF (opreste bordul)', '', false, false, function () { engine.variantMenu = null; engine.setSelected(b.id); }, 'vmenu:off');
-    center(c, 'Atinge oriunde in afara ca sa inchizi', bx + bw / 2, y + 12, 14, T.MUT, 'label');
+    if (active) row('OFF (stop the cluster)', '', false, false, function () { engine.variantMenu = null; engine.setSelected(b.id); }, 'vmenu:off');
+    center(c, 'Tap anywhere outside to close', bx + bw / 2, y + 12, 14, T.MUT, 'label');
   }
 
   function arrowV(c, cx, cy, dir, run, key) {      // sageata sus/jos; zona de atingere e mai mare decat desenul
@@ -128,7 +128,7 @@ module.exports = function (opt) {
     }
     page = 'Page ' + (pg + 1) + '/' + pages;
     txt(c, page, 1560 - width(c, page, 22), 418 + dy, 22, T.INK);
-    if (!(engine.boards || []).length) txt(c, 'Niciun bord inca. Trimite din Configurator (buton UPDATE).', LIST.x, 350 + dy, 18, [255, 180, 70, 255], 'label');
+    if (!(engine.boards || []).length) txt(c, 'No clusters yet. Send some from the Configurator (UPDATE button).', LIST.x, 350 + dy, 18, [255, 180, 70, 255], 'label');
 
     if (engine.variantMenu && engine.variantList) { variantMenu(c, engine, dy); return; }
     BTNS.forEach(function (b) {

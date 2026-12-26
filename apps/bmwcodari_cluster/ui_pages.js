@@ -5,8 +5,8 @@
 var T = require('./ui_theme.js');
 var W = T.W, H = T.H, txt = T.txt, width = T.width, center = T.center, a = T.a;
 
-var SETNAMES = { fps: 'FPS bord', speed_rate: 'Viteza: actualizari/s', netezire: 'Netezire', opening_anim: 'Animatie la pornire', rezervor: 'Rezervor (litri)', hp: 'Putere maxima (CP)', nm: 'Cuplu maxim (Nm)', vehicle_traction: 'Tractiune (2WD/4WD)', fus_orar: 'Fus orar', unit_temp: 'Unitate temperatura', unit_speed: 'Unitate viteza', unit_dist: 'Unitate distanta', unit_power: 'Unitate putere', shift_start: 'Start shift lights', shift_stop: 'Stop shift lights' };
-var SETUP_ITEMS = [['rezervor', 'Capacitate rezervor'], ['vehicle_traction', 'Tractiune'], ['hp', 'Putere maxima'], ['nm', 'Cuplu maxim'], ['shift_start', 'Start shift lights'], ['shift_stop', 'Stop shift lights']];
+var SETNAMES = { fps: 'Cluster FPS', speed_rate: 'Speed: updates/s', netezire: 'Smoothing', opening_anim: 'Opening animation', rezervor: 'Fuel tank (liters)', hp: 'Max power (hp)', nm: 'Max torque (Nm)', vehicle_traction: 'Traction (2WD/4WD)', fus_orar: 'Time zone', unit_temp: 'Temperature unit', unit_speed: 'Speed unit', unit_dist: 'Distance unit', unit_power: 'Power unit', shift_start: 'Start shift lights', shift_stop: 'Stop shift lights' };
+var SETUP_ITEMS = [['rezervor', 'Fuel tank capacity'], ['vehicle_traction', 'Traction'], ['hp', 'Max power'], ['nm', 'Max torque'], ['shift_start', 'Start shift lights'], ['shift_stop', 'Stop shift lights']];
 
 module.exports = function (opt) {
   var bgBuf = null, bgEx = -1;
@@ -48,7 +48,7 @@ module.exports = function (opt) {
     txt(c, opt.clip(c, s.title, 25, w - 160, 'bold'), x0 + 32, 63, 25, s.level === 'err' ? col : T.INK);
     txt(c, opt.clip(c, s.detail, 17, w - 60, 'label'), x0 + 32, 88, 17, T.MUT, 'label');
     if (s.level === 'busy' && s.pct != null) { c.fillRect(x0 + 32, 94, w - 64, 4, T.EDGE); c.fillRect(x0 + 32, 94, Math.round((w - 64) * s.pct / 100), 4, col); }
-    if (s.level === 'err' || s.level === 'warn') { txt(c, 'DETALII >', x0 + w - 22 - width(c, 'DETALII >', 15), 36, 15, col); c.target(x0, 14, w, 86, function () { engine.ui.tab = 'err'; }, 'top:err', 12); }
+    if (s.level === 'err' || s.level === 'warn') { txt(c, 'DETAILS >', x0 + w - 22 - width(c, 'DETAILS >', 15), 36, 15, col); c.target(x0, 14, w, 86, function () { engine.ui.tab = 'err'; }, 'top:err', 12); }
   }
 
   /* SETTINGS: setarile aplicatiei, cu - si + */
@@ -59,7 +59,7 @@ module.exports = function (opt) {
     list.unshift({ key: '__refresh', type: 'refresh' });
     var npg = Math.max(1, Math.ceil(list.length / PER)), pages = npg + (hasShift ? 1 : 0), pg = Math.max(0, Math.min(pages - 1, engine.setPage || 0));
     engine.setPage = pg;
-    if (!list.length) txt(c, 'Setarile nu sunt disponibile aici.', 40, 200, 20, T.MUT, 'label');
+    if (!list.length) txt(c, 'Settings are not available here.', 40, 200, 20, T.MUT, 'label');
     function step(s, dir) {
       if (s.type === 'bool') { st.set(s.key, !st.get(s.key)); return; }
       var v = s.type === 'choice' ? (s.options || []).map(function (o) { return o[0]; }) : (s.steps || []); if (!v.length) return;
@@ -78,7 +78,7 @@ module.exports = function (opt) {
       if (s.type === 'shift') {
         txt(c, 'Shift lights', x + 24, y + 28, 20, T.INK, 'label');
         txt(c, st.get('shift_start') + ' - ' + st.get('shift_stop') + ' rpm', x + w - 600, y + 28, 20, T.BLUE, 'label');
-        T.button(c, x + w - 334, y + 3, 328, 37, 'REGLEAZA', 20, false);
+        T.button(c, x + w - 334, y + 3, 328, 37, 'ADJUST', 20, false);
         c.target(x, y, w, 43, function () { engine.setPage = npg; }, 'set:shift', 8); return;
       }
       txt(c, SETNAMES[s.key] || opt.clip(c, s.label, 20, 380, 'label'), x + 24, y + 28, 20, T.INK, 'label');
@@ -108,7 +108,7 @@ module.exports = function (opt) {
       for (k = 1; k <= 7; k++) center(c, String(k * 1000), X + ((k * 1000 - MIN) / 100 + 0.5) * cell, y + 118, 16, T.MUT);
       [[46, '-', -100], [1494, '+', 100]].forEach(function (b) { T.button(c, b[0], y + 50, 60, 42, b[1], 26, false); c.target(b[0], y + 46, 60, 52, function () { put((+st.get(key) || 5000) + b[2]); }, 'sl' + b[1] + ':' + key, 8); });
     });
-    txt(c, 'Intre start si stop luminile se aprind pe rand. Peste stop clipesc toate. Sub start nu se deseneaza.', 30, 448, 18, T.MUT, 'label');
+    txt(c, 'Between start and stop the lights turn on one by one. Above stop they all flash. Below start nothing is drawn.', 30, 448, 18, T.MUT, 'label');
   }
 
   /* detaliile unei erori: o singura poza */
@@ -117,7 +117,7 @@ module.exports = function (opt) {
     c.roundRect(30, 112, 1540, 370, 12, [3, 8, 20, 240]); c.strokeRoundRect(30, 112, 1540, 370, 12, 1, T.EDGE);
     var lines = engine.errorLines(), i, ln, h;
     for (i = 0; i < lines.length && i < 15; i++) { ln = lines[i]; h = ln.indexOf('===') === 0; txt(c, opt.clip(c, h ? ln.slice(4) : ln, 19, 1500), 50, 142 + i * 24, 19, h ? T.AMBER : T.INK, h ? 'bold' : 'label'); }
-    txt(c, 'Fotografiaza ecranul asta si trimite-mi poza.', 30, 510, 18, T.MUT, 'label');
+    txt(c, 'Take a photo of this screen and send it to me.', 30, 510, 18, T.MUT, 'label');
     madeBy(c);
   }
 
@@ -126,7 +126,7 @@ module.exports = function (opt) {
     page(c);
     c.fillRect(0, 0, W, 56, [3, 9, 24, 245]); T.slab(c, 0, 56, 620, 3, 10, T.MB); T.slab(c, 620, 56, 380, 3, 10, T.MD); T.slab(c, 1000, 56, 640, 3, 10, T.MR);
     T.mMark(c, 30, 15, 26); txt(c, 'Logs / Dev', 92, 40, 30, T.INK);
-    T.button(c, 1430, 8, 140, 42, '< Inapoi', 22, false); c.target(1430, 8, 140, 42, function () { engine.ui.tab = 'boards'; }, 'logs:back', 10);
+    T.button(c, 1430, 8, 140, 42, '< Back', 22, false); c.target(1430, 8, 140, 42, function () { engine.ui.tab = 'boards'; }, 'logs:back', 10);
     var st = engine.logState || {}, mode = engine.logMode || 'live', by = 68, bh = 48, bx = 30, gap = 10, x = bx;
     function btn(label, w, on, key, cb) {
       T.button(c, x, by, w, bh, label, 24, on, cb ? T.RED : T.EDGE);
@@ -135,7 +135,7 @@ module.exports = function (opt) {
     }
     btn('LAG', 150, mode === 'lag', 'logs:lag', function () { engine.logMode = 'lag'; engine.logPage = 0; });
     btn('CRASH', 150, mode === 'crash', 'logs:crash', function () { engine.logMode = 'crash'; engine.logPage = 0; });
-    btn('CITIRE DATE', 230, mode === 'data', 'logs:data', function () { engine.logMode = 'data'; engine.logPage = 0; });
+    btn('READ DATA', 230, mode === 'data', 'logs:data', function () { engine.logMode = 'data'; engine.logPage = 0; });
     // paginare: 15 randuri pe pagina, text mare ca sa se citeasca din poza
     var PER = 15, lines = [], src = [], i;
     if (mode === 'crash') src = engine.crashLines(); else if (mode === 'data') src = engine.dataLines(); else src = engine.lagLines();
@@ -149,7 +149,7 @@ module.exports = function (opt) {
       txt(c, (pg + 1) + '/' + pages, x + 4, by + 32, 22, T.MUT);
     }
     var ry = by + bh + 22;
-    var hint = mode === 'data' ? 'Check Control, km totali si km de la consum. Se actualizeaza singur.' : mode === 'drum' ? 'Conduci 10-15 minute, apoi faci poza la fiecare pagina (sageti). Raportul ramane salvat.' : mode === 'live' ? 'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.' : mode === 'lag' ? 'Dupa un lag, fa o poza aici.' : mode === 'crash' ? 'Dupa o cadere, fa o poza aici.' : 'Fotografiaza paginile.';
+    var hint = mode === 'data' ? 'Check Control, total km and km since last refuel. Updates by itself.' : mode === 'drum' ? 'Drive for 10-15 minutes, then take a photo of each page (arrows). The report stays saved.' : mode === 'live' ? 'Updates by itself. FREEZE stops the image so you can take a photo.' : mode === 'lag' ? 'After a lag, take a photo here.' : mode === 'crash' ? 'After a crash, take a photo here.' : 'Take a photo of the pages.';
     txt(c, st.status || hint, bx, ry, 18, T.MUT, 'label');
     var top = ry + 10, lh = 23, ln, hdr, hib, bad;
     c.roundRect(20, top, 1560, PER * lh + 10, 10, [3, 8, 20, 238]); c.strokeRoundRect(20, top, 1560, PER * lh + 10, 10, 1, T.EDGE);
@@ -164,8 +164,8 @@ module.exports = function (opt) {
   function drawSetup(c, engine) {
     drawTop(c, engine);
     var st = engine.settingsObj, ok = engine.setupOk, left = 0;
-    if (!st) { txt(c, 'Setarile nu sunt disponibile aici.', 40, 200, 20, T.MUT, 'label'); return; }
-    txt(c, 'Prima configurare: alege sau confirma fiecare valoare (atingi valoarea daca e deja buna). Se salveaza o singura data.', 30, 132, 20, T.AMBER);
+    if (!st) { txt(c, 'Settings are not available here.', 40, 200, 20, T.MUT, 'label'); return; }
+    txt(c, 'First setup: choose or confirm each value (tap the value if it is already right). Saved only once.', 30, 132, 20, T.AMBER);
     function done(k) { ok[k] = true; engine.setupRev++; }
     function step(s, dir) {
       var v = s.type === 'choice' ? (s.options || []).map(function (o) { return o[0]; }) : (s.steps || []); if (!v.length) return;
@@ -179,7 +179,7 @@ module.exports = function (opt) {
       var x = 30 + (i % 2) * 780, y = 148 + ((i / 2) | 0) * 92, w = 760;
       T.panel(c, x, y, w, 82, 12, ok[s.key] ? T.LEVEL.ok : T.MB);
       txt(c, it[1], x + 26, y + 36, 22, T.INK);
-      txt(c, ok[s.key] ? 'confirmat' : 'de confirmat', x + 26, y + 64, 17, ok[s.key] ? T.LEVEL.ok : T.MUT, 'label');
+      txt(c, ok[s.key] ? 'confirmed' : 'to confirm', x + 26, y + 64, 17, ok[s.key] ? T.LEVEL.ok : T.MUT, 'label');
       function box(bx, bw, label, on, run, key) { T.button(c, bx, y + 16, bw, 50, label, 22, on); c.target(bx, y + 8, bw, 66, run, key, 8); }
       if (s.key === 'vehicle_traction') {
         [['2WD', 'RWD / 2WD'], ['4WD', 'AWD / 4WD']].forEach(function (o, n) { box(x + w - 420 + n * 206, 196, o[1], !!ok[s.key] && st.get(s.key) === o[0], function () { st.set(s.key, o[0]); done(s.key); }, 'setup:' + o[0]); });
@@ -190,8 +190,8 @@ module.exports = function (opt) {
       box(x + w - 340, 250, opt.clip(c, val, 22, 230, 'bold'), false, function () { done(s.key); }, 'setup=:' + s.key);
       box(x + w - 80, 70, '+', false, function () { step(s, 1); }, 'setup+:' + s.key);
     });
-    if (left) { c.strokeRoundRect(500, 436, 600, 50, 10, 1, T.EDGE); center(c, 'Mai ai ' + left + ' de confirmat', 800, 469, 22, T.MUT); }
-    else { c.roundRect(500, 436, 600, 50, 10, T.RED); center(c, 'SALVEAZA SI ALEGE BORDUL', 800, 469, 24, T.WHITE); c.target(500, 428, 600, 66, function () { engine.finishSetup(); }, 'setup:save', 8); }
+    if (left) { c.strokeRoundRect(500, 436, 600, 50, 10, 1, T.EDGE); center(c, left + ' left to confirm', 800, 469, 22, T.MUT); }
+    else { c.roundRect(500, 436, 600, 50, 10, T.RED); center(c, 'SAVE AND CHOOSE A CLUSTER', 800, 469, 24, T.WHITE); c.target(500, 428, 600, 66, function () { engine.finishSetup(); }, 'setup:save', 8); }
   }
 
   return { drawTop: drawTop, drawSettings: drawSettings, drawError: drawError, drawLogs: drawLogs, drawSetup: drawSetup };
