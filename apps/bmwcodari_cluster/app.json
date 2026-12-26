@@ -2,7 +2,7 @@
   "id": "bmwcodari_cluster",
   "title": "bmwcodari.ro Clusters",
   "description": "Custom clusters rendered 1:1 from the bmwcodari.ro Cluster Configurator. OFF = factory until you pick a cluster.",
-  "version": "0.5.57",
+  "version": "0.5.58",
   "vendor": "custom",
   "loggingId": "BWC1",
   "autostart": true,
