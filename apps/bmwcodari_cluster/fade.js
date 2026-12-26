@@ -17,19 +17,36 @@ function wrapShader(fs) {
         '\nuniform float u_fade;\nvoid main() { fade_main(); gl_FragColor.a *= u_fade; }\n';
 }
 
+/* ANIMATII DE DESCHIDERE (design.intro). k(t, info) = opacitatea stratului (0..1) la t secunde dupa ce TOT e incarcat.
+   info.role: base (fundalul copt pe CPU: fundal, linii, cifre, widget imagini), bars (barele M), hl (highlight-urile
+   lipite de bare), texte (texte pe GPU), misc (restul); info.x = pozitia pe orizontala (0..1920).
+   Doar opacitate: pe unitate nu trimitem cadre intregi, doar cateva uniforme pe strat. */
+function P(t, a, b) { var x = Math.max(0, Math.min(1, (t - a) / (b - a))); return 0.5 - 0.5 * Math.cos(Math.PI * x); }
+var INTROS = {
+    fade:   { ms: 1000, k: function (t) { return P(t, 0.05, 0.95); } },
+    center: { ms: 1750, k: function (t, i) {   // din centru spre margini: fundal -> bare -> highlight + texte -> rest
+        return i.role === 'bars' ? P(t, 0.30, 0.90) : (i.role === 'hl' || i.role === 'texte') ? P(t, 0.90, 1.45) : i.role === 'misc' ? P(t, 1.15, 1.70) : P(t, 0.10, 0.80); } },
+    sequence: { ms: 1850, k: function (t, i) {   // pe rand: fundal, bare, highlight, texte, rest
+        return i.role === 'bars' ? P(t, 0.40, 0.80) : i.role === 'hl' ? P(t, 0.80, 1.10) : i.role === 'texte' ? P(t, 1.10, 1.50) : i.role === 'misc' ? P(t, 1.35, 1.80) : P(t, 0.0, 0.40); } },
+    ltr:    { ms: 1900, k: function (t, i) {     // de la stanga la dreapta
+        if (i.role === 'base') return P(t, 0.0, 0.55); var a = 0.2 + 0.9 * Math.max(0, Math.min(1, (i.x || 960) / 1920)); return P(t, a, a + 0.55); } }
+};
+var INTRO_NAMES = Object.keys(INTROS);
+
 function create(log) {
     var layers = [], k = 1, armed = false, ramp = null, guard = null, settle = null;
 
     function put(l) {
+        var kk = l.k == null ? k : l.k;
         try {
-            if (l.image) l.client.set(l.ref, { opacity: k });
-            else l.client.uniform(l.ref, 'u_fade', [k]);
+            if (l.image) l.client.set(l.ref, { opacity: kk });
+            else l.client.uniform(l.ref, 'u_fade', [kk]);
         } catch (e) { /* strat disparut */ }
     }
     function all(v) {
         k = v;
         layers = layers.filter(function (l) { return l.client.layers.has(l.ref); });
-        layers.forEach(put);
+        layers.forEach(function (l) { l.k = null; put(l); });
     }
     function clear() {
         if (ramp) clearInterval(ramp);
@@ -44,6 +61,21 @@ function create(log) {
             var p = Math.min(1, (Date.now() - t0) / FADE_MS);
             all(Math.round(p * p * (3 - 2 * p) * 100) / 100);   // pornire si oprire line
             if (p >= 1) { clear(); log('fade-in gata'); }
+        }, STEP_MS);
+    }
+    /* animatia aleasa pe bord: fiecare strat isi are curba lui (dupa rol); un strat cu aceeasi valoare ca la pasul trecut nu se retrimite */
+    function runIntro(name, roleOf) {
+        var def = INTROS[name], t0 = Date.now();
+        clear();
+        layers = layers.filter(function (l) { return l.client.layers.has(l.ref); });
+        layers.forEach(function (l) { var i = null; try { i = roleOf && roleOf(l.client, l.ref); } catch (e) {} l.info = i || { role: 'base', x: 960 }; l.sent = -1; });
+        ramp = setInterval(function () {
+            var t = Date.now() - t0, done = t >= def.ms;
+            layers.forEach(function (l) {
+                var v = done ? 1 : Math.round(def.k(t / 1000, l.info) * 50) / 50;
+                if (v !== l.sent) { l.sent = v; l.k = v; put(l); }
+            });
+            if (done) { clear(); all(1); log('animatie "' + name + '" gata'); }
         }, STEP_MS);
     }
 
@@ -72,15 +104,18 @@ function create(log) {
         },
         /* instant=true: fara animatie (Opening animation = OFF), dar tot dupa incarcare completa.
            o mica pauza ca piesele urcate sa ajunga pe ecran inainte sa urcam opacitatea */
-        go: function (instant) {
+        go: function (intro, roleOf) {
             if (!armed) return;
             armed = false;
             clear();
-            settle = setTimeout(instant ? function () { clear(); all(1); log('bord afisat (fara animatie)'); } : run, 250);
+            if (intro === true || !intro) { settle = setTimeout(function () { clear(); all(1); log('bord afisat (fara animatie)'); }, 250); return; }
+            if (!INTROS[intro]) { settle = setTimeout(run, 250); return; }
+            // tot ce e incarcat sta la 0; dupa o scurta pauza (piesele sa ajunga pe ecran) pornim animatia
+            settle = setTimeout(function () { log('animatie "' + intro + '" porneste'); runIntro(intro, roleOf); }, 300);
         },
         waiting: function () { return armed; },
         value: function () { return k; }
     };
 }
 
-module.exports = { create: create, wrapShader: wrapShader };
+module.exports = { create: create, wrapShader: wrapShader, INTROS: INTRO_NAMES };
