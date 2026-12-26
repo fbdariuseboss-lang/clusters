@@ -16,6 +16,23 @@ function find(o,key,depth){
   return undefined;
 }
 function num(x){ return typeof x==='number' && isFinite(x); }
+/* KILOMETRAJ TOTAL: nu stim in ce camp il trimite masina, asa ca cautam in obiectele deja citite (BasicDataSet, bcData, interfata de raza) orice camp numeric
+   al carui nume seamana cu kilometraj / odometru. Cheia gasita si valoarea apar in loguri (CITIRE DATE); numele campurilor din BasicDataSet (fara valori) la fel. */
+var ODO={ key:'', val:NaN, at:0, keys:'' }, ODO_RE=/mileage|odometer|kilometer|kmstand|km_stand|totaldist|distancetotal|overalldist|gesamtstrecke|laufleistung/i;
+function scanOdo(v, tag){
+  var found=null, names=[];
+  (function walk(o, d, p){
+    if(!o || typeof o!=='object' || d>4) return;
+    for(var k in o){ var x=o[k];
+      if(x && typeof x==='object'){ walk(x, d+1, p+k+'.'); continue; }
+      if(/^\d+$/.test(k)) continue;
+      if(names.length<45) names.push(k);
+      if(!found && ODO_RE.test(k) && typeof x==='number' && isFinite(x) && x>=0) found={ k:p+k, v:x };
+    }
+  })(v, 0, '');
+  if(found){ ODO.key=tag+'.'+found.k; ODO.val=found.v; ODO.at=Date.now(); }
+  if(tag==='BasicDataSet' && names.length) ODO.keys=names.join(' ');
+}
 function short(v){ try { return JSON.stringify(v).slice(0,200); } catch(e){ return String(v); } }
 
 module.exports=function(deps){
@@ -135,6 +152,7 @@ module.exports=function(deps){
     var s=String(u).toUpperCase(); if(s==='CONSUMPTION_KM') return 'l/100km'; if(s==='CONSUMPTION_UK'||s==='CONSUMPTION_US') return 'mpg'; return /MPG/.test(s)?'mpg':/KM.?L$|KM_PER_L/.test(s)?'km/l':/100/.test(s)?'l/100km':''; }
   function onCons(v){
     cons.raw=short(v);
+    try { scanOdo(v,'bcData'); } catch(e){}
     var list=find(v,'bcData')||find(v,'bcData3'); if(!list || !list.length) return;
     var act=en(find(v,'activeResetLogic')), e=null, i;
     for(i=0;i<list.length;i++) if(en(list[i].resetOption)===act) e=list[i];
@@ -160,6 +178,7 @@ module.exports=function(deps){
     if(!last || last.v!==hb.raw){ hb.seen.push({ t:t, v:hb.raw }); if(hb.seen.length>6) hb.seen.shift(); }
   }
   function onBds(v){
+    try { scanOdo(v,'BasicDataSet'); } catch(e){}
     var raw=find(v,'valueTemperatureTransmissionOil');
     if(!num(raw) || raw===255) return;
     if(gb.basicFirst===null) gb.basicFirst=raw; else if(raw!==gb.basicFirst) gb.basicOk=true;   // unele masini trimit mereu acelasi numar
@@ -239,7 +258,7 @@ module.exports=function(deps){
     sli.v=(w===1 && num(c) && c>=1 && c<=30 && c%1===0) ? c*5 : 0;   // orice altceva = nu stim, deci nimic
   }
 
-  function onRange(v){ er.raw=short(v); var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
+  function onRange(v){ er.raw=short(v); try { scanOdo(v,'KombiIF'); } catch(e){} var x=find(v,'displayRangeElectricVehicle'); er.km=num(x) && x>=0 && x<=4000 && x!==0xffd ? x : NaN; }
 
   var MEDIA=require('./media_now.js')({ R:deps.R, op:deps.op, wanted:deps.coverWanted, watch:deps.watchPrivate });
   var GROUPS={
@@ -268,7 +287,7 @@ module.exports=function(deps){
   X.fill=function(o){
     MEDIA.fill(o);
     o.acc=acc.state; o.volan=wheelShown(); o.acc_text=acc.lim||acc.state; o.acc_mod=acc.mod; o.acc_viteza=acc.set; o.acc_distanta=acc.bars; o.limitator=acc.lim;
-    o.temp_cutie=gbTemp(); o.km_electric=er.km;
+    o.temp_cutie=gbTemp(); o.km_electric=er.km; if(ODO.at) o.km_total=ODO.val;
     if(isFinite(cons.cur)) o.consum=cons.cur; if(isFinite(cons.avg)) o.consum_med=cons.avg; if(cons.tip!=null) o.consum_tip=cons.tip;
     o.consum_tip_lipsa=cons.tip==null; o.consum_lipsa=!isFinite(cons.cur); o.consum_med_lipsa=!isFinite(cons.avg);
     o.consum_el=cons.elCur; o.consum_el_med=cons.elAvg; o.viteza_med=cons.speed; o.u_consum_txt=cons.unit||'l/100km';
@@ -286,6 +305,8 @@ module.exports=function(deps){
   /* DATE CALATORIE (durata, distanta...): campurile brute ale intrarii active din calculatorul de bord + cele cu dist/time/speed din toate intrarile */
   function tripLines(){
     var o=[], s=cons.fields||'', i;
+    o.push('KM TOTALI MASINA: '+(ODO.at ? Math.round(ODO.val)+' km   (camp '+ODO.key+', valoare citita '+ODO.val+', acum '+Math.round((Date.now()-ODO.at)/1000)+'s)' : 'nu am gasit niciun camp de kilometraj in datele citite (inca)'));
+    if(!ODO.at){ var ks=ODO.keys||'(BasicDataSet nu a trimis nimic)'; for(i=0;i<ks.length && i<330;i+=110) o.push((i?'   ':'campuri BasicDataSet: ')+ks.slice(i,i+110)); }
     for(i=0;i<s.length && i<420;i+=105) o.push((i?'NOU DRUM ...  ':'NOU DRUM campuri activ: ')+s.slice(i,i+105));
     if(!s) o.push('NOU DRUM campuri activ: (nu a venit bcData)');
     (cons.all||[]).forEach(function(x){ o.push(('NOU DRUM '+x).slice(0,118)); });
