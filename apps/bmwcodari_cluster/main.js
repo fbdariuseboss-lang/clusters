@@ -681,6 +681,15 @@ function startEngine(ctx){
   var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
   function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
   var cr2=null, gpuTextOff='';
+  /* rolul unui strat pentru animatia de deschidere: stratul de baza (fundal copt) sau o piesa GPU (bare, highlight, text, rest) */
+  function introRole(client, ref){
+    var ci=(client===cr2)?1:0, ps=(gpu&&gpu.pieces)||[];
+    for(var i=0;i<ps.length;i++){ var p=ps[i]; if((p.ci||0)!==ci) continue;
+      if(p.ref===ref||p.srcRef===ref||p.maskRef===ref){
+        var n=p.leaf||{}, role=p.bar?'bars':p.text?'texte':/^HIGHLIGHT/i.test(n.name||'')?'hl':'misc';
+        return { role:role, x:n.cx||960 }; } }
+    return { role:'base', x:960 };
+  }
   /* fade-in la pornirea unui bord (fade.js) */
   var fade=FadeMod.create(function(m){ DBG(m); }), fadedFor=null;
   /* a doua conexiune la cluster-render: 8 straturi in plus, pentru texte pe GPU (aceeasi idee ca hud.js "conn") */
@@ -718,7 +727,10 @@ function startEngine(ctx){
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
       if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
-              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))) fade.go(true);   // afisam abia cand TOT e incarcat si confirmat de renderer
+              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))){   // afisam abia cand TOT e incarcat si confirmat de renderer
+        if(gpu && !gpu.failed) DBG('incarcare: piese GPU '+Math.round(gpu.prepMs||0)+'ms, cea mai lenta: '+(gpu.stepWho||'?')+' '+Math.round(gpu.stepMax||0)+'ms, '+gpu.pieces.length+' piese');
+        fade.go(engine.curDesign.intro||'', introRole);   // animatia aleasa pe bord (Configurator); fara -> apare direct
+      }
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       ccApply();
