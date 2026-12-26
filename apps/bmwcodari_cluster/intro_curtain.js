@@ -13,7 +13,7 @@
 var W = 1920, H = 720, SW = 64, SOLID = 52;   // din cei 64 px ai imaginii, primii 52 sunt opaci, ultimii 12 sunt marginea moale
 
 module.exports = function (o) {
-    var M = {}, c = null, dead = '', L = 0, R = 0, ready = false, hid = true;
+    var M = {}, c = null, dead = '', P = { L: null, R: null }, ready = false, hid = true, hole = null, last = {};
 
     function strip(mirror) {
         var b = Buffer.alloc(SW * 4);
@@ -24,16 +24,43 @@ module.exports = function (o) {
         }
         return b;
     }
+    function solid() { return Buffer.from([0, 0, 0, 255]); }
     function make() {
         try {
-            var base = { target: 'panel', klass: 'overlay', z: 66, y: 0, w: 1180, h: H, iw: SW, ih: 1, sampling: 'bilinear', opacity: 0 };
-            L = c.image(Object.assign({}, base, { x: 0 }));
-            R = c.image(Object.assign({}, base, { x: W - 1180 }));
-            if (!L || !R) { dead = 'straturile au fost refuzate'; return; }
-            c.pixels(L, null, strip(false)); c.pixels(R, null, strip(true));
-            ready = true; hid = true;
-            o.log('cortina pregatita');
+            var base = { target: 'panel', klass: 'overlay', z: 66, x: 0, y: 0, w: 4, h: 4, sampling: 'bilinear', opacity: 0 }, ok = true;
+            ['L', 'R'].forEach(function (k) {
+                var mk = function (iw, buf) { var r = c.image(Object.assign({}, base, { iw: iw, ih: 1 })); if (!r) ok = false; else c.pixels(r, null, buf); return r; };
+                // T = sus, B = jos (la decupaj), E = banda din dreptul decupajului cu margine moale, S = banda neagra plina de langa decupaj
+                P[k] = { T: mk(SW, strip(k === 'R')), B: mk(SW, strip(k === 'R')), E: mk(SW, strip(k === 'R')), S: mk(1, solid()) };
+            });
+            if (!ok) { dead = 'straturile au fost refuzate'; return; }
+            last = {}; ready = true; hid = true;
+            o.log('cortina pregatita' + (hole ? ' (cu decupaj fabrica)' : ''));
         } catch (e) { dead = String(e && e.message || e); }
+    }
+    // decupajul "STOCK (fabrica)" al bordului: cortina NU il acopera (se vede ecranul masinii prin el)
+    M.hole = function (r) {
+        hole = (r && r.w > 0 && r.h > 0) ? { x0: Math.max(0, Math.round(r.x)), y0: Math.max(0, Math.round(r.y)), x1: Math.min(W, Math.round(r.x + r.w)), y1: Math.min(H, Math.round(r.y + r.h)) } : null;
+    };
+    function put(ref, x, y, w, h, op) {
+        var vis = w >= 1 && h >= 1 && op > 0, k = vis ? [Math.round(x), Math.round(y), Math.round(w), Math.round(h), Math.round(op * 100)].join() : 'x';
+        if (last[ref] === k) return; last[ref] = k;
+        if (!vis) c.set(ref, { opacity: 0 }); else c.set(ref, { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), opacity: op });
+    }
+    function side(k, a, b, op) {   // L: marginea moale e la capatul din dreapta (b); R: la cel din stanga (a)
+        var p = P[k], hh = hole;
+        if (!hh || b <= hh.x0 || a >= hh.x1) {   // nu atinge decupajul
+            put(p.T, a, 0, b - a, H, op); put(p.B, 0, 0, 0, 0, 0); put(p.E, 0, 0, 0, 0, 0); put(p.S, 0, 0, 0, 0, 0); return;
+        }
+        var my = hh.y0, mh = hh.y1 - hh.y0;
+        put(p.T, a, 0, b - a, hh.y0, op); put(p.B, a, hh.y1, b - a, H - hh.y1, op);
+        if (k === 'L') {
+            put(p.S, a, my, hh.x0 - a, mh, op);
+            put(p.E, hh.x1, my, b - hh.x1, mh, op);
+        } else {
+            put(p.S, hh.x1, my, b - hh.x1, mh, op);
+            put(p.E, a, my, hh.x0 - a, mh, op);
+        }
     }
     M.warm = function () {
         if (c || dead) return;
@@ -50,12 +77,11 @@ module.exports = function (o) {
     M.update = function (s) {
         if (!ready || dead || !c) return false;
         try {
-            if (!s) { c.set(L, { opacity: 0 }); c.set(R, { opacity: 0 }); hid = true; return true; }
+            if (!s) { if (!hid) { side('L', 0, 0, 0); side('R', W, W, 0); } hid = true; return true; }
             var open = Math.max(0, Math.min(1, s.r)), w = Math.round(1180 * (1 - open));
-            if (w < 4) { if (!hid) { c.set(L, { opacity: 0 }); c.set(R, { opacity: 0 }); hid = true; } return true; }
+            if (w < 4) { if (!hid) { side('L', 0, 0, 0); side('R', W, W, 0); hid = true; } return true; }
             hid = false;
-            c.set(L, { x: 0, w: w, opacity: s.a });
-            c.set(R, { x: W - w, w: w, opacity: s.a });
+            side('L', 0, w, s.a); side('R', W - w, W, s.a);
             return true;
         } catch (e) { dead = String(e && e.message || e); return false; }
     };

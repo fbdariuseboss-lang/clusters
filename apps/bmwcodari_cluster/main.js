@@ -779,7 +779,7 @@ function startEngine(ctx){
         return;
       }
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
-      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; setScale(wantedScale()); fade.arm(); if(engine.curDesign.intro==='center') INTROC.warm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
+      if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; setScale(wantedScale()); fade.arm(); if(engine.curDesign.intro==='center'){ var fh=(engine.curDesign.cutouts||[]).filter(function(r){ return r && !r.ccOnly; })[0]; INTROC.hole(fh?R.cutBounds(fh):null); INTROC.warm(); } }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
               && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))){   // afisam abia cand TOT e incarcat si confirmat de renderer
         if(gpu && !gpu.failed) DBG('incarcare: piese GPU '+Math.round(gpu.prepMs||0)+'ms, cea mai lenta: '+(gpu.stepWho||'?')+' '+Math.round(gpu.stepMax||0)+'ms, '+gpu.pieces.length+' piese');
