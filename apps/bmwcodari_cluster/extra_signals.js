@@ -229,7 +229,7 @@ module.exports=function(deps){
       var re=/"([A-Za-z0-9_.]{3,120})"/g, want=/TrafficSign|SpeedLimit|LimitSpeed|Tempolimit|SpeedWarning|Limiter|ManualSpeed/i, pos=0, seen={}, seenO={}, oWant=/MileageVehicle|Odometer|DistanceTotal|KmStand|TotalDist|OverallDist|Laufleistung|TripMeter|TotalMileage/i, cWant=/MileageVehicle|DistanceTotal|Odometer/i, STEP=16384;
       (function step(){ var part=txt.substr(pos,STEP+200), m; re.lastIndex=0;
         while((m=re.exec(part))){ if(want.test(m[1]) && !seen[m[1]]){ seen[m[1]]=1; if(lim.cat.length<60) lim.cat.push(m[1]); }
-          if(cWant.test(m[1]) && lim.ctx.length<3 && !seenO['c'+m[1]]){ seenO['c'+m[1]]=1; var sn=txt.substr(Math.max(0,pos+m.index-150),300).replace(/\s+/g,' '); if(lim.ctx.indexOf(sn)<0 && !(lim.ctx.length && sn.indexOf(lim.ctx[lim.ctx.length-1].slice(100,200))>=0)) lim.ctx.push(sn); }
+          if(/MileageVehicleWrapper$/.test(m[1]) && txt.substr(pos+m.index-7,7)==='"type":' && lim.ctx.length<4){ var at=pos+m.index, back=txt.slice(Math.max(0,at-40000),at), ifs=back.match(/"(de\.bmw\.[A-Za-z0-9_.]{5,100})"/g)||[], itf='?', q; for(q=ifs.length-1;q>=0;q--) if(!/types/i.test(ifs[q])){ itf=ifs[q].replace(/"/g,''); break; } lim.ctx.push('USO '+itf+' | '+txt.substr(Math.max(0,at-80),80).replace(/\s+/g,' ')); }
           if(oWant.test(m[1]) && !seenO[m[1]]){ seenO[m[1]]=1; if(lim.odo.length<60) lim.odo.push(m[1]); } }
         pos+=STEP; if(pos<txt.length) setTimeout(step,8); else { txt=null; lim.catState='gata, '+lim.cat.length+' nume'; } })();
     });
