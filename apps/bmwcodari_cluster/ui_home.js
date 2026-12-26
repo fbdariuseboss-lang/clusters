@@ -56,7 +56,7 @@ module.exports = function (opt) {
 
   /* un bord pe rand: miniatura + nume (b = null -> OFF, bordul din fabrica) */
   function card(c, engine, b, x, y) {
-    var active = b ? b.id === engine.selectedId : !engine.selectedId, w = CW, h = CH, name, vl, rec, vn, nx, sub;
+    var active = b ? b.id === engine.selectedId : !engine.selectedId, w = CW, h = CH, name, vl, vn, nx, sub;
     if (b) {
       var buf = engine.thumbOf(b);
       if (buf) opt.picture(c, 7100 + engine.boards.indexOf(b), buf, 480, 180, x, y, w, h);
@@ -69,11 +69,10 @@ module.exports = function (opt) {
     }
     c.strokeRoundRect(x, y, w, h, 2, active ? 3 : 1, active ? T.RED : T.EDGE);
     name = b ? (b.name || b.id) : 'OFF'; vl = b && engine.variantList ? engine.variantList(b) : [];
-    rec = b && engine.motor && (vl.length ? vl.indexOf(engine.motor) >= 0 : (b.engine || 'petrol') === engine.motor);
     vn = (b && vl.length > 1 && active) ? (VNAME[engine.variantNow(b)] || '') : '';
     nx = x + w + 20;
     txt(c, opt.clip(c, name, 24, LIST.x + LIST.w - nx - 20, 'bold'), nx, y + h / 2 - 2, 24, active ? T.WHITE : T.INK);
-    sub = active ? (vn ? 'ACTIVE - ' + vn : 'ACTIVE') : (rec ? 'RECOMMENDED' : '');
+    sub = active ? (vn ? 'ACTIVE - ' + vn : 'ACTIVE') : '';
     if (sub) txt(c, sub, nx, y + h / 2 + 24, 15, active ? T.RED : T.CYAN);
     if (!engine.variantMenu) c.target(x, y, LIST.w - 14, h + 6, function () { if (b && engine.pickBoard) engine.pickBoard(b); else engine.setSelected(b ? b.id : null); }, 'board:' + (b ? b.id : 'OFF'), 4);
   }
@@ -85,7 +84,7 @@ module.exports = function (opt) {
     if (!b) { engine.variantMenu = null; return; }
     var vs = engine.variantList(b), cur = engine.variantNow(b), active = b.id === engine.selectedId;
     var bw = 520, rh = 56, n = vs.length + (active ? 1 : 0), bh = 98 + n * (rh + 10) + 24, bx = Math.round((W - bw) / 2), by = Math.max(8, Math.min(H - bh - 8, 70 + dy)), y;
-    c.fillRect(0, 0, W, H, [0, 0, 0, 175]); c.target(0, 0, W, H, function () { engine.variantMenu = null; engine.setupRev++; }, 'vmenu:bg', 2);
+    c.fillRect(0, 0, W, H, [0, 0, 0, 175]);
     c.roundRect(bx, by, bw, bh, 16, [8, 16, 36, 246]); c.strokeRoundRect(bx, by, bw, bh, 16, 2, T.EDGE);
     T.slab(c, bx + 24, by + 18, 38, 4, 6, T.MB); T.slab(c, bx + 66, by + 18, 22, 4, 6, T.MD); T.slab(c, bx + 92, by + 18, 22, 4, 6, T.MR);
     txt(c, opt.clip(c, (b.name || b.id), 22, bw - 40, 'bold'), bx + 24, by + 52, 22, T.WHITE);
@@ -104,6 +103,9 @@ module.exports = function (opt) {
     });
     if (active) row('OFF (stop the cluster)', '', false, false, function () { engine.variantMenu = null; engine.setSelected(b.id); }, 'vmenu:off');
     center(c, 'Tap anywhere outside to close', bx + bw / 2, y + 12, 14, T.MUT, 'label');
+    /* IMPORTANT: pe unitate la atingere castiga PRIMA zona inregistrata care contine punctul (prioritatea nu conteaza), asa ca zona
+       'inchide' se inregistreaza ULTIMA, dupa butoanele motorizarilor */
+    c.target(0, 0, W, H + (c.extra || 0), function () { engine.variantMenu = null; engine.setupRev++; }, 'vmenu:bg', 2);
   }
 
   function arrowV(c, cx, cy, dir, run, key) {      // sageata sus/jos; zona de atingere e mai mare decat desenul
