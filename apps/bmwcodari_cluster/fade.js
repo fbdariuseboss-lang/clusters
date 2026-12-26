@@ -118,4 +118,4 @@ function create(log) {
     };
 }
 
-module.exports = { create: create, wrapShader: wrapShader, INTROS: INTRO_NAMES };
+module.exports = { create: create, wrapShader: wrapShader, INTROS: INTRO_NAMES, DEFS: INTROS };
