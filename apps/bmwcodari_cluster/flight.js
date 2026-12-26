@@ -34,7 +34,12 @@ function memInfo() {
   var o = { limit: null, used: null, fail: null, free: null }, d = findCgroup();
   if (d) {
     o.limit = mb(parseFloat(read(d + (cgV2 ? '/memory.max' : '/memory.limit_in_bytes'))));
-    o.used = mb(parseFloat(read(d + (cgV2 ? '/memory.current' : '/memory.usage_in_bytes'))));
+    o.raw = mb(parseFloat(read(d + (cgV2 ? '/memory.current' : '/memory.usage_in_bytes'))));
+    /* memory.usage_in_bytes numara si cache-ul de fisiere: Linux il umple pana la limita si il elibereaza singur cand e nevoie, deci aratau mereu ~99% 'plin'.
+       Memoria cu adevarat folosita = total - cache inactiv (acesta se da inapoi fara nicio problema). Pe ea se iau toate deciziile. */
+    var inact = /(?:^|\n)(?:total_)?inactive_file (\d+)/.exec(read(d + '/memory.stat'));
+    o.cache = inact ? mb(+inact[1]) : null;
+    o.used = (o.raw != null && o.cache != null) ? Math.max(0, o.raw - o.cache) : o.raw;
     if (cgV2) { var m = /(?:^|\n)max (\d+)/.exec(read(d + '/memory.events')); o.fail = m ? +m[1] : null; }
     else { var f = parseInt(read(d + '/memory.failcnt'), 10); o.fail = isFinite(f) ? f : null; }
   }
@@ -42,7 +47,7 @@ function memInfo() {
   if (a) o.free = Math.round(+a[1] / 1024);
   return o;
 }
-function memText() { var m = memInfo(); return 'limita aplicatie=' + show(m.limit) + 'MB folosit=' + show(m.used) + 'MB refuzuri=' + show(m.fail) + ' | liber in sistem=' + show(m.free) + 'MB'; }
+function memText() { var m = memInfo(); return 'limita aplicatie=' + show(m.limit) + 'MB folosit=' + show(m.used) + 'MB (cu cache=' + show(m.raw) + 'MB) refuzuri=' + show(m.fail) + ' | liber in sistem=' + show(m.free) + 'MB'; }
 
 /* numele aplicatiei fiecarui proces, citit o singura data: /proc/<pid>/cmdline se citeste din memoria acelui proces,
    deci pentru unul mutat in swap ar fi adus inapoi de pe disc la fiecare citire */

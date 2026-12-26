@@ -168,6 +168,9 @@ function startEngine(ctx){
   /* MOTORIZARI: un bord poate avea mai multe motorizari (design.variants = ['diesel','petrol',...]); straturile/grupurile legate de alta
      motorizare se scot din arbore (R.filterVariant) inainte de orice. Alegerea se tine pe bord in variants.json; fara alegere se ia motorul detectat. */
   var VARF = (ctx.dataDir || '.') + '/variants.json', varSel = {}, motor0 = null;
+  /* widgetul ales ramane salvat pe fiecare bord (widget.json) si revine singur la pornirea masinii */
+  var WIDF = (ctx.dataDir || '.') + '/widget.json', widgetSaved = {};
+  try { widgetSaved = JSON.parse(fs.readFileSync(WIDF,'utf8')) || {}; } catch(e){}
   try { varSel = JSON.parse(fs.readFileSync(VARF,'utf8')) || {}; } catch(e){}
   try { motor0 = (JSON.parse(fs.readFileSync((ctx.dataDir||'/tmp')+'/motor.json','utf8'))||{}).type || null; } catch(e){}
   var viewCache = new WeakMap(), viewRaw = new WeakMap();
@@ -456,7 +459,8 @@ function startEngine(ctx){
   /* starea widgetului e valabila doar pentru bordul pe care s-a apasat; alt bord -> fara widget (0) */
   /* bord nou: widgetul implicit al bordului (daca are), altfel fara widget */
   function widgetName(){ try { return String(R.widgetInfo(engine.curDesign)[widgetState()-1]||''); } catch(e){ return ''; } }
-  function widgetSync(){ var d=engine.curDesign; if(d && engine.widgetFor!==d.id){ engine.widgetFor=d.id; try { engine.widgetIdx=R.widgetDefaultIndex(d); } catch(e){ engine.widgetIdx=0; } } }
+  function widgetSync(){ var d=engine.curDesign; if(d && engine.widgetFor!==d.id){ engine.widgetFor=d.id; try { engine.widgetIdx=R.widgetDefaultIndex(d); } catch(e){ engine.widgetIdx=0; }
+    try { var sv=widgetSaved[d.id]; if(sv!=null && sv>=0 && sv<=R.widgetInfo(d).length) engine.widgetIdx=sv|0; } catch(e){} } }
   function widgetState(){ if(!engine.curDesign) return 0; widgetSync(); return engine.widgetIdx|0; }
   function driveIdxNow(){ return (ext.fesWorks && ext.driveFes!=null) ? ext.driveFes : (ext.driveM!=null) ? ext.driveM : (ext.driveFes!=null ? ext.driveFes : 0); }
   /* fiecare unitate: "auto" = din masina, altfel forțata din setarile aplicatiei */
@@ -827,6 +831,7 @@ function startEngine(ctx){
     var n=engine.widgetCount(); if(n<1){ DBG('widget: bordul curent nu are widgeturi'); return false; }
     if(SW.busy() || (layer && !engine.sentFull)){ SW.refusedPress(why); return false; }   // unul se incarca deja
     engine.widgetIdx=R.widgetNextIdx(engine.curDesign, engine.widgetIdx);   // 0 = fara widget, apoi 1..n, apoi iar fara
+    try { widgetSaved[engine.curDesign.id]=engine.widgetIdx|0; fs.writeFileSync(WIDF, JSON.stringify(widgetSaved)); } catch(e){}
     engine.widgetChanged=Date.now(); engine.widgetPresses=(engine.widgetPresses||0)+1;
     sigAt=0; engine.notifUntil=0; engine.notifFrom=0; engine.widgetPending=Date.now();   // notificarea porneste abia dupa ce widgetul a plecat spre ecran
     DBG('widget -> '+(engine.widgetIdx?engine.widgetIdx+'/'+n:'fara widget')+' ('+(why||'?')+')');
@@ -964,7 +969,7 @@ function startEngine(ctx){
       var mNow=memNow();
       /* PRESIUNE: limita de memorie e comuna cu toate aplicatiile iDrive. La 998/1000MB platforma ne-a inchis ("shutdown requested by MainApp").
          Peste 94% cerem o curatare (maxim la 20 s; durata e cronometrata in pagina LAG), ca sa returnam ce se poate inainte sa fim inchisi. */
-      if(GC && mNow.limit && mNow.used>=mNow.limit*0.94 && now-pressAt>20000){ pressAt=now; var gp=Date.now(); try { GC(); } catch(e){}
+      if(GC && mNow.limit && mNow.used>=mNow.limit*0.94 && now-pressAt>60000){ pressAt=now; var gp=Date.now(); try { GC(); } catch(e){}
         mu=process.memoryUsage(); gcRss=mu.rss/1048576; evAdd('presiune memorie '+mNow.used+'/'+mNow.limit+' -> curatare, rss='+Math.round(gcRss)+'MB'); if(probe) probe.op('curatare presiune', Date.now()-gp); }
       if(Flight && bbN%((mNow.limit!=null && mNow.used!=null && mNow.used>=mNow.limit*0.85)?15:30)===0){
         var tCg=Date.now();
