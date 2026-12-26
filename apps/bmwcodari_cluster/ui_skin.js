@@ -247,17 +247,18 @@ module.exports = function (opt, S) {
     bt('LAG', 150, mode === 'lag', 'logs:lag', function () { engine.logMode = 'lag'; engine.logPage = 0; });
     bt('CRASH', 150, mode === 'crash', 'logs:crash', function () { engine.logMode = 'crash'; engine.logPage = 0; });
     bt('CITIRE DATE', 230, mode === 'data', 'logs:data', function () { engine.logMode = 'data'; engine.logPage = 0; });
+    bt('DETALII', 170, mode === 'detail', 'logs:detail', function () { engine.logMode = 'detail'; engine.logPage = 0; });
     var PER2 = 15, lines = [], src = [], i, ln;
-    if (mode === 'crash') src = engine.crashLines(); else if (mode === 'data') src = engine.dataLines(); else src = engine.lagLines();
+    if (mode === 'crash') src = engine.crashLines(); else if (mode === 'data') src = engine.dataLines(); else if (mode === 'detail') src = engine.lagLines(); else src = engine.lagEssential ? engine.lagEssential() : engine.lagLines();
     src.forEach(function (s) { while (s.length > 118) { lines.push(s.slice(0, 118)); s = '   ' + s.slice(118); } lines.push(s); });
     var pages = Math.max(1, Math.ceil(lines.length / PER2)), pg = Math.max(0, Math.min(pages - 1, engine.logPage || 0)); engine.logPage = pg;
     if (pages > 1) { x = 1330; bt('<', 80, false, 'logs:prev', pg > 0 ? function () { engine.logPage = pg - 1; } : null); bt('>', 80, false, 'logs:next', pg < pages - 1 ? function () { engine.logPage = pg + 1; } : null); txt(c, (pg + 1) + '/' + pages, x + 4, by + 30, 20, MUT); }
     var ry = by + bh + 22, top = ry + 10, lh = 23;
-    txt(c, st.status || (mode === 'data' ? 'Check Control, km totali si km de la consum. Se actualizeaza singur.' : mode === 'lag' ? 'Dupa un lag, fa o poza aici.' : mode === 'crash' ? 'Dupa o cadere, fa o poza aici.' : 'Fotografiaza paginile.'), bx, ry, 18, MUT, 'label');
+    txt(c, st.status || (mode === 'data' ? 'Check Control, km totali si km de la consum. Se actualizeaza singur.' : mode === 'lag' ? 'Dupa un lag, fa O SINGURA poza aici.' : mode === 'detail' ? 'Detalii tehnice (doar daca ti se cer).' : mode === 'crash' ? 'Dupa o cadere, fa o poza aici.' : 'Fotografiaza paginile.'), bx, ry, 18, MUT, 'label');
     c.roundRect(20, top, 1560, PER2 * lh + 10, R > 10 ? 10 : R, col(S.logBg || S.panel, 245)); c.strokeRoundRect(20, top, 1560, PER2 * lh + 10, R > 10 ? 10 : R, 1, EDGE);
     for (i = 0; i < PER2; i++) { ln = lines[pg * PER2 + i]; if (ln == null) break;
       var hdr = /^(===|>>> )/.test(ln), hib = /^(=== HIBRID|HIB )/.test(ln), bad = /^(VERDICT|!!!|CADERE|jurnal:)/.test(ln);
-      txt(c, ln, 34, top + 19 + i * lh, 20, bad ? col(S.bad || [214, 45, 20]) : (hib ? col(S.blue || [110, 190, 255]) : (hdr ? col(S.hdr || [255, 200, 90]) : INK)), 'label'); }
+      txt(c, hdr ? ln.replace(/^(=== |>>> )/, '') : (bad ? ln.replace(/^!!! /, '') : ln), 34, top + 19 + i * lh, 20, bad ? col(S.bad || [214, 45, 20]) : (hib ? col(S.blue || [110, 190, 255]) : (hdr ? col(S.hdr || [255, 200, 90]) : INK)), 'label'); }
   }
 
   /* detaliile unei erori: o singura poza */

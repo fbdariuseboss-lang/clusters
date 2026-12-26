@@ -22,7 +22,8 @@ var DIAG_LINES = [];
 /* ultimele evenimente scrise pe disc: platforma omoara aplicatia fara avertisment, iar DIAG_LINES (in memorie) se pierde */
 var EVF='/tmp/bmwcodari_ev.txt', EV=[], PREVEV=[], evSec=0, evN=0;
 try { PREVEV=String(require('fs').readFileSync(EVF,'utf8')).split('\n').filter(function(x){ return x; }).slice(-8); } catch(e){}
-function evAdd(m){ try { var sec=(Date.now()/1000)|0; if(sec!==evSec){ evSec=sec; evN=0; } if(++evN>10) return;
+var LASTEVT=null;
+function evAdd(m){ try { LASTEVT={ at:Date.now(), txt:String(m) }; var sec=(Date.now()/1000)|0; if(sec!==evSec){ evSec=sec; evN=0; } if(++evN>10) return;
   EV.push(new Date().toISOString().slice(11,23)+' '+String(m).slice(0,110)); if(EV.length>8) EV.shift(); require('fs').writeFileSync(EVF, EV.join('\n')); } catch(e){} }
 /* Node 8 elibereaza tarziu buffer-ele de pixeli: memoria urca pana la limita platformei. Cerem gc explicit (si kit-ul o face). */
 var GC=null; try { if(typeof global.gc==='function') GC=global.gc; else { require('v8').setFlagsFromString('--expose-gc'); GC=require('vm').runInNewContext('gc'); } } catch(e){}
@@ -680,6 +681,15 @@ function startEngine(ctx){
   var budgetCap=3000, nextAllowed=0, PACE={ paced:0, blocked:0, waitMs:0 }, OPMAX={}, LASTLONG=null;
   function opTime(name, ms){ if(!(OPMAX[name]>=ms)) OPMAX[name]=ms; if(engine.probeOp) engine.probeOp(name, ms); if(ms>400) LASTLONG={ name:name, ms:ms, at:Date.now() }; if(ms>300 && engine.lagEvent) engine.lagEvent('operatie lunga: '+name, ms); }
   var cr2=null, gpuTextOff='';
+  /* rolul unui strat pentru animatia de deschidere: stratul de baza (fundal copt) sau o piesa GPU (bare, highlight, text, rest) */
+  function introRole(client, ref){
+    var ci=(client===cr2)?1:0, ps=(gpu&&gpu.pieces)||[];
+    for(var i=0;i<ps.length;i++){ var p=ps[i]; if((p.ci||0)!==ci) continue;
+      if(p.ref===ref||p.srcRef===ref||p.maskRef===ref){
+        var n=p.leaf||{}, role=p.bar?'bars':p.text?'texte':/^HIGHLIGHT/i.test(n.name||'')?'hl':'misc';
+        return { role:role, x:n.cx||960 }; } }
+    return { role:'base', x:960 };
+  }
   /* fade-in la pornirea unui bord (fade.js) */
   var fade=FadeMod.create(function(m){ DBG(m); }), fadedFor=null;
   /* a doua conexiune la cluster-render: 8 straturi in plus, pentru texte pe GPU (aceeasi idee ca hud.js "conn") */
@@ -717,7 +727,10 @@ function startEngine(ctx){
       if(engine.warming){ ST.skips++; return; }   // imaginile inca se decodeaza (asincron) -> nu blocam bucla
       if(fadedFor!==engine.curDesign.id){ fadedFor=engine.curDesign.id; fade.arm(); }   // bord nou: ASCUNS cat se incarca, mereu (setarea "Opening animation" decide doar fade sau instant)
       else if(fade.waiting() && incrState.ready && !incrState._firstPush && engine.sentFull && baseShownAt && !engine.widgetPending && !SW.busy()
-              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))) fade.go(true);   // afisam abia cand TOT e incarcat si confirmat de renderer
+              && (!gpu || gpu.failed || (gpu.live && gpu.shownCount()>=gpu.pieces.length))){   // afisam abia cand TOT e incarcat si confirmat de renderer
+        if(gpu && !gpu.failed) DBG('incarcare: piese GPU '+Math.round(gpu.prepMs||0)+'ms, cea mai lenta: '+(gpu.stepWho||'?')+' '+Math.round(gpu.stepMax||0)+'ms, '+gpu.pieces.length+' piese');
+        fade.go(engine.curDesign.intro||'', introRole);   // animatia aleasa pe bord (Configurator); fara -> apare direct
+      }
       showLayer(true);
       engine.curDesign._stripTop = stripTopCur;   // banda de jos BMW libera (ascunde cutia neagra pe M/G22)
       ccApply();
@@ -868,6 +881,11 @@ function startEngine(ctx){
      -> se vede direct daca lagul apare la accelerare si ce il produce */
   var HIST=[], HS={ at:Date.now(), lagMax:0, fr:0, kb:0, rms:0, rn:0, pz:0, bl:0, gm:0, prev:null }, BLK=[];
   var CRASHF=SEL+'.crash', CRASHPAGE=null, selAt=Date.now(), rssPeak=0;
+  /* REGISTRU DE MEMORIE: unde se duce memoria aplicatiei (pe componente), trend si cost pe bord; pagina LAG + cutia neagra */
+  var LED=null; try { LED=require('./mem_ledger.js')({ costFile:(ctx.dataDir||'.')+'/board_cost.json',
+    parts:function(){ var th=0, k, im=null; for(k in engine.thumbs){ var t=engine.thumbs[k]; if(t&&t.length) th+=t.length; } try { im=R.imageMem(); } catch(e){}
+      return { thumbs:th, ui:uiImageBytes(), img:im?im.mb:0, gpu:gpu&&gpu.assetBytes?gpu.assetBytes:0 }; },
+    profile:function(){ try { var os=require('os'), c=os.cpus()||[], mt=Math.round(os.totalmem()/1048576); return 'PROFIL: v'+APPVER+' | node '+process.version+' | '+c.length+' nuclee '+(c[0]&&c[0].speed?c[0].speed+'MHz':'?')+' | RAM sistem '+mt+'MB | nucleu '+os.release()+' | borduri='+(engine.boards||[]).length+' | fps='+(ctx.settings&&ctx.settings.get?ctx.settings.get('fps'):'?'); } catch(e){ return 'PROFIL: indisponibil'; } } }); } catch(e){ DBG('mem_ledger: '+(e&&e.message||e)); }
   try { CRASHPAGE=JSON.parse(fs.readFileSync(CRASHF,'utf8')); } catch(e){}
   var PM=null; try { PM=Flight?Flight.postmortem(PREVBB, PREVEV, CRASHNOTE, PREVCG):null; } catch(e){ DBG('postmortem: '+(e&&e.message||e)); }
   if(PM){
@@ -955,6 +973,7 @@ function startEngine(ctx){
     if(HIST.length>45) HIST.shift();
     try { tripTick(HIST[HIST.length-1], d); } catch(e){ DBG('drum: '+(e&&e.message||e)); }
     try { var mu=process.memoryUsage(), hh=HIST[HIST.length-1]||{};
+      if(LED){ var stl=null; try { stl=engine.status().level; } catch(e){} LED.tick(now, mu, stl); }
       /* fara curatare fortata in mers: pe masina dura 0,2-1,3 s si era cauza principala a sacadelor. Doar cu masina oprita,
          daca memoria a crescut mult (cel mult o data la 2 minute), sau daca trece de 320 MB. */
       var rssMb=mu.rss/1048576, sta=!d || !(d.speed>1);
@@ -963,6 +982,7 @@ function startEngine(ctx){
       BB.push(new Date(now).toISOString().slice(11,19)+' rss='+Math.round(mu.rss/1048576)+'MB heap='+Math.round(mu.heapUsed/1048576)+' ext='+Math.round((mu.external||0)/1048576)+'MB lag='+(hh.lag||0)+'ms cpu='+(hh.cpu||0)+'% bord='+(engine.curDesign?engine.curDesign.id:'OFF')+((engine.preparing&&engine.preparing())?' INCARCA':'')+(gpu?(gpu.live?' gpu=live '+gpu.shownCount()+'/'+gpu.pieces.length:' gpu=pregatire'):' gpu=nu')+' sigur='+safeLvl()+(GC?'':' FARA-GC')
         +(d?' rpm='+Math.round(d.rpm||0)+' v='+Math.round(d.speed||0):'')+' mod='+driveIdxNow()
         +(Flight?(function(){ var m=memNow(); return (m.limit!=null?' cg='+m.used+'/'+m.limit:'')+(m.free!=null?' liber='+m.free:''); })():''));
+      if(LED && bbN%5===0){ try { BB[BB.length-1]+=' '+LED.compact(mu); } catch(e){} }
       if(BB.length>15) BB.shift(); if(++bbN%3===0 || (hh.lag||0)>250) fs.writeFileSync(BBF, BB.join('\n'));
       /* detaliu de memorie (ce proces/categorie umple cgroup-ul): din 30 in 30 s, sau din 15 in 15 daca e aproape plina. Citeste
          toate procesele si scrie un fisier cu memoria plina, deci costa; e cronometrat ("memorie detaliu" in pagina LAG). */
@@ -1036,6 +1056,7 @@ function startEngine(ctx){
       pieces:gpu&&gpu.live ? gpu.pieces.length+': '+gpu.pieces.map(function(p){ return p.name; }).join(', ') : '' });
     if(probe) probe.topSample(onTop);
   }
+  var LAGAGG={};
   function lagEvent(what, ms){
     var now=Date.now(), last=LAGEV[LAGEV.length-1];
     if(last && !last.old && now-last.at<1000){ if(ms>last.ms){ last.ms=ms; last.what=what; if(probe){ var w2=probe.explain(ms); last.why=w2.tip; last.det=w2.det; } engine.lagVer++; } return; }
@@ -1044,6 +1065,9 @@ function startEngine(ctx){
     LAGEV.push({ at:now, t:new Date(now).toISOString().slice(11,19), ms:ms, what:what, rpm:d?Math.round(d.rpm||0):0, v:d?Math.round(d.speed||0):0,
       bord:engine.curDesign?String(engine.curDesign.name||engine.curDesign.id).slice(0,22):'OFF', varsta:engine.curDesign?Math.round((now-selAt)/1000):0, mb:Math.round(process.memoryUsage().rss/1048576), cpu:h.cpu||0 });
     if(probe){ var w=probe.explain(ms), ev=LAGEV[LAGEV.length-1]; ev.why=w.tip; ev.det=w.det; probe.topSample(onTop); }
+    try { var ev2=LAGEV[LAGEV.length-1]; if(LASTEVT && now-LASTEVT.at<6000) ev2.near=LASTEVT.txt.slice(0,46);
+      var ck=(ev2.why ? ev2.why+(/^operatie/.test(ev2.what)?' ['+ev2.what+']':'') : ev2.what).slice(0,70), ag=LAGAGG[ck]||(LAGAGG[ck]={ n:0, max:0, sum:0, at:0, near:'' });
+      ag.n++; ag.sum+=ms; ag.at=now; if(ms>ag.max){ ag.max=ms; if(ev2.near) ag.near=ev2.near; } } catch(e){}
     stallFlush(); stallWait=LAGEV[LAGEV.length-1];
     if(LAGEV.length>14) LAGEV.shift(); engine.lagVer++;
     if(now-lagSavedAt>5000){ lagSavedAt=now; try { fs.writeFileSync(LAGF, JSON.stringify(LAGEV)); } catch(e){} }
@@ -1059,11 +1083,32 @@ function startEngine(ctx){
     return 'procesorul deseneaza: '+txt+' | pe placa video: '+(gpu&&gpu.live?gpu.pieces.length+' piese':'nimic');
   };
   engine.probeOp=function(n,ms){ if(probe) probe.op(n,ms); };
+  /* PAGINA LAG PENTRU CLIENT: o singura poza, doar esentialul (max 15 randuri). Detaliile complete: engine.lagLines (butonul DETALII / raportul). */
+  engine.lagEssential=function(){
+    var now=Date.now(), mu=process.memoryUsage(), h=HIST[HIST.length-1]||{}, last=HIST.slice(-30), mx=0, L=[], d=engine.curDesign, mi=memNow(), k, rows=[];
+    last.forEach(function(x){ if(x.lag>mx) mx=x.lag; });
+    var gp=gpu?(gpu.live?'GPU '+gpu.shownCount()+'/'+gpu.pieces.length:'GPU pregatire'):'GPU oprit';
+    L.push('=== LAG  v'+APPVER+'  |  '+(d?String(d.name||d.id).slice(0,26)+(d._variant?'/'+d._variant:'')+' de '+Math.round((now-selAt)/1000)+'s':'OFF')+'  |  '+gp+(safeLvl()?'  |  MOD SIGUR '+safeLvl():''));
+    L.push('acum: lag '+(h.lag||0)+'ms (max 30s '+mx+')   procesor '+(h.cpu||0)+'%   memorie '+Math.round(mu.rss/1048576)+'MB'+(mi.limit?'   loc ramas '+(mi.limit-mi.used)+'MB':''));
+    if(LED){ try { var ll=LED.lines(mu, mi); L.push(ll[0].replace('=== MEMORIA APLICATIEI: ','memorie: ').replace(/ \(\+\d+ liber in heap\)/,'')); L.push((ll[2]||'').replace(/^ +/,'').replace('TREND: ','trend: ').replace('!!! ','!!! ')); } catch(e){} }
+    if(probe){ var pl=probe.lines()[0]||''; L.push(pl.replace('VINOVAT','vinovat')); }
+    L.push('=== CE CAUZEAZA LAG (de la pornire, cele mai grave)');
+    for(k in LAGAGG) rows.push([k, LAGAGG[k]]);
+    rows.sort(function(a,b){ return b[1].max-a[1].max; });
+    if(!rows.length) L.push('nimic pana acum - bordul merge fluid');
+    rows.slice(0,3).forEach(function(r){ L.push((r[1].max>=500?'!!! ':'')+r[1].n+'x  max '+r[1].max+'ms  '+r[0]+(r[1].near?'  dupa: '+r[1].near:'')); });
+    L.push('=== EVENIMENTE (live, cele mai noi sus)');
+    var ev=LAGEV.slice().reverse().slice(0,15-L.length);
+    ev.forEach(function(x){ L.push(x.t+'  '+x.ms+'ms  '+(x.why||x.what)+(x.near?'  dupa: '+x.near:'')+'  | v'+x.v+' '+x.mb+'MB'); });
+    if(!ev.length && rows.length) L.push('(niciun eveniment recent)');
+    return L.map(function(x){ return String(x).slice(0,112); }).slice(0,15);
+  };
   engine.lagLines=function(){
     var L=['=== LAG: ultimele sacadari (ora UTC). Cea mai noua e sus.'];
     var last=HIST.slice(-30), mx=0; last.forEach(function(h){ if(h.lag>mx) mx=h.lag; }); var h=HIST[HIST.length-1]||{};
     L.push('acum: lag='+(h.lag||0)+'ms (max 30s '+mx+') cpu='+(h.cpu||0)+'% memorie='+Math.round(process.memoryUsage().rss/1048576)+'MB');
     if(probe) L=L.concat(probe.lines());
+    if(LED){ try { L.push(LED.profile()); L=L.concat(LED.lines(process.memoryUsage(), memNow())); } catch(e){ L.push('registru memorie: '+(e&&e.message||e)); } }
     L.push(engine.hotLine());
     if(!LAGEV.length) L.push('niciun lag inregistrat pana acum');
     LAGEV.slice().reverse().forEach(function(x){
@@ -1128,6 +1173,7 @@ function startEngine(ctx){
     engine.variantMenu=null;
     if(id && variant){ var rv=byId(id); if(rv && variantsOf(rv).indexOf(variant)>=0){ varSel[id]=variant; try { fs.writeFileSync(VARF, JSON.stringify(varSel)); } catch(e){} delete engine.thumbs[id]; engine.thumbsVer++; } else variant=null; }
     engine.selectedId = (id && id===engine.selectedId && !safeStart && !variant) ? null : (id||null);   // null sau re-tap pe activ = OFF
+    try { if(LED){ var nk=(id?id+'/'+(variant||(id&&varSel[id])||''):null); LED.board(nk, process.memoryUsage().rss, !engine.curDesign, Date.now()); } } catch(e){}
     safeStart=false; selAt=Date.now(); rssPeak=0; persistSel(); armSel(engine.selectedId); DBG('ales bord '+engine.selectedId+' mod sigur '+safeLvl());
     engine.curDesign = engine.selectedId ? viewOf(byId(engine.selectedId)) : null;
     try { R.clearImageCache(); } catch(e){}   // bord schimbat -> elibereaza imaginile bordului vechi
@@ -1499,8 +1545,9 @@ function tw(c,s,sz){ try { return c.textWidth(s,sz,{font:'bold',literal:true}); 
 
 /* IMAGINI pe ecranul masinii: ctx.canvas e un Recorder (kit/runtime/record.js), NU un canvas.js. Nu are drawImage, iar blit primeste
    doar straturi; o imagine se inregistreaza cu setImage(id) si se deseneaza cu c.image(id). Pixelii sunt opaci. */
-var Rec=require('./kit/record.js'), IMGSEEN={};
-function picture(c, id, buf, iw, ih, x, y, w, h){ if(IMGSEEN[id]!==buf){ Rec.setImage(id, iw, ih, buf); IMGSEEN[id]=buf; } c.image(id, x, y, w, h); }
+var Rec=require('./kit/record.js'), IMGSEEN={}, IMGSZ={};
+function picture(c, id, buf, iw, ih, x, y, w, h){ if(IMGSEEN[id]!==buf){ Rec.setImage(id, iw, ih, buf); IMGSEEN[id]=buf; IMGSZ[id]=buf.length; } c.image(id, x, y, w, h); }
+function uiImageBytes(){ var n=0, k; for(k in IMGSZ) n+=IMGSZ[k]; return n; }
 /* sigla (logo.js: RGBA comprimat), pusa peste culoarea de fundal (BG = #141414, adica 20) */
 var LOGO=null;
 function logo(){ if(LOGO!==null) return LOGO; LOGO=false; try { var l=require('./logo.js'), d=require('zlib').inflateSync(Buffer.from(l.data,'base64')), o=new Uint8Array(l.w*l.h*4);
