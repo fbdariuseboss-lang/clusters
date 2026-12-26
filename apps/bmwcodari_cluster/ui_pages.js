@@ -126,7 +126,7 @@ module.exports = function (opt) {
     page(c);
     c.fillRect(0, 0, W, 56, [3, 9, 24, 245]); T.slab(c, 0, 56, 620, 3, 10, T.MB); T.slab(c, 620, 56, 380, 3, 10, T.MD); T.slab(c, 1000, 56, 640, 3, 10, T.MR);
     T.mMark(c, 30, 15, 26); txt(c, 'Logs / Dev', 92, 40, 30, T.INK);
-    T.button(c, 1430, 8, 140, 42, '< Back', 22, false); c.target(1430, 8, 140, 42, function () { engine.ui.tab = 'boards'; }, 'logs:back', 10);
+    T.button(c, 1430, 8, 140, 42, '< Inapoi', 22, false); c.target(1430, 8, 140, 42, function () { engine.ui.tab = 'boards'; }, 'logs:back', 10);
     var st = engine.logState || {}, mode = engine.logMode || 'live', by = 68, bh = 48, bx = 30, gap = 10, x = bx;
     function btn(label, w, on, key, cb) {
       T.button(c, x, by, w, bh, label, 24, on, cb ? T.RED : T.EDGE);
@@ -135,7 +135,7 @@ module.exports = function (opt) {
     }
     btn('LAG', 150, mode === 'lag', 'logs:lag', function () { engine.logMode = 'lag'; engine.logPage = 0; });
     btn('CRASH', 150, mode === 'crash', 'logs:crash', function () { engine.logMode = 'crash'; engine.logPage = 0; });
-    btn('READ DATA', 230, mode === 'data', 'logs:data', function () { engine.logMode = 'data'; engine.logPage = 0; });
+    btn('CITIRE DATE', 230, mode === 'data', 'logs:data', function () { engine.logMode = 'data'; engine.logPage = 0; });
     // paginare: 15 randuri pe pagina, text mare ca sa se citeasca din poza
     var PER = 15, lines = [], src = [], i;
     if (mode === 'crash') src = engine.crashLines(); else if (mode === 'data') src = engine.dataLines(); else src = engine.lagLines();
@@ -149,7 +149,7 @@ module.exports = function (opt) {
       txt(c, (pg + 1) + '/' + pages, x + 4, by + 32, 22, T.MUT);
     }
     var ry = by + bh + 22;
-    var hint = mode === 'data' ? 'Check Control, total km and km since last refuel. Updates by itself.' : mode === 'drum' ? 'Drive for 10-15 minutes, then take a photo of each page (arrows). The report stays saved.' : mode === 'live' ? 'Updates by itself. FREEZE stops the image so you can take a photo.' : mode === 'lag' ? 'After a lag, take a photo here.' : mode === 'crash' ? 'After a crash, take a photo here.' : 'Take a photo of the pages.';
+    var hint = mode === 'data' ? 'Check Control, km totali si km de la consum. Se actualizeaza singur.' : mode === 'drum' ? 'Conduci 10-15 minute, apoi faci poza la fiecare pagina (sageti). Raportul ramane salvat.' : mode === 'live' ? 'Se actualizeaza singur. INGHEATA opreste imaginea ca sa faci poza.' : mode === 'lag' ? 'Dupa un lag, fa o poza aici.' : mode === 'crash' ? 'Dupa o cadere, fa o poza aici.' : 'Fotografiaza paginile.';
     txt(c, st.status || hint, bx, ry, 18, T.MUT, 'label');
     var top = ry + 10, lh = 23, ln, hdr, hib, bad;
     c.roundRect(20, top, 1560, PER * lh + 10, 10, [3, 8, 20, 238]); c.strokeRoundRect(20, top, 1560, PER * lh + 10, 10, 1, T.EDGE);

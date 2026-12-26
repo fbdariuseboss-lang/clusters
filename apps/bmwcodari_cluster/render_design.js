@@ -426,11 +426,18 @@ module.exports = function (CanvasMod) {
   function loadCarPhoto(fsm, file){ return loadCarPhotoAs(fsm, file, '@car'); }
   /* masina desenata (car_placeholder.js), acelasi loc tinut peste tot cat nu exista poza reala */
   var _carDemo;
+  /* silueta de rezerva: din cele 4 unghiuri (car_placeholder.js) o alege pe cea cu proportia cea mai apropiata de cutie */
+  function demoFor(w, h){
+    var L=carDemo(); if(!L) return null; if(typeof L==='string') return decodePNG(L);
+    var best=null, bd=1e9, r=w/h, i, d;
+    for(i=0;i<L.length;i++){ d=Math.abs(Math.log(r/(L[i].w/L[i].h))); if(d<bd){ bd=d; best=L[i]; } }
+    return best ? decodePNG(best.url) : null;
+  }
   function carDemo(){ if(_carDemo===undefined){ try { _carDemo=require('./car_placeholder.js'); } catch(e){ _carDemo=null; } } return _carDemo; }
   /* poza (sau masina desenata) incadrata in cutia data: proportii pastrate, centrata, asezata jos.
      key: ce slot de poza arata acest strat ('@car' implicit, pentru straturile vechi fara src propriu) */
   function drawCarPhoto(cv, x, y, w, h, op, key){
-    var real=decodePNG(key || '@car'), im=real || (carDemo() ? decodePNG(carDemo()) : null), ob=im&&im._ob;
+    var real=decodePNG(key || '@car'), im=real || demoFor(w, h), ob=im&&im._ob;
     if(ob && !ob.empty){
       var ow=ob.x1-ob.x0, oh=ob.y1-ob.y0, k=Math.min(w/ow, h/oh);
       blendIm(cv, im, x+(w-ow*k)/2-ob.x0*k, y+h-ob.y1*k, im.w*k, im.h*k, op);

@@ -68,8 +68,11 @@ module.exports=function(deps){
     return Math.min(prog.tot, Math.max(prog.min, prog.el+run));
   }
 
-  function song(){ return hmi.title || main.title; }
-  function artist(){ return hmi.artist || main.artist; }
+  /* cand nu ruleaza nimic, iDrive trimite propriul text de meniu (ex. 'Media/Radio', 'Nu e nicio melodie'): nu e o melodie, il ignoram */
+  var NOTHING=/^(media\s*\/\s*radio|media|radio|no (title|song|track|media|music|artist)|nu e nicio melodie|nicio melodie|nu exista nicio melodie|unknown|necunoscut|-+)$/i;
+  function real(s){ s=String(s||''); return NOTHING.test(s.trim()) ? '' : s; }
+  function song(){ return real(hmi.title) || real(main.title); }
+  function artist(){ return real(hmi.artist) || real(main.artist); }
 
   /* Coperta e recitita din 5 in 5 secunde. Aceeasi imagine NU se mai decodeaza (JPEG in JavaScript = zeci de ms pe PC,
      spre o secunda pe masina) si nu se mai redeseneaza / retrimite la ceasuri. */
